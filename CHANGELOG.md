@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-11-30
+
 ### Highlights
 
 welcome to linear cli four-point-oh. some fun things in here are:
@@ -924,7 +926,8 @@ Every `--json` output follows one rule. Lists are a JSON array of entities, with
 
 [4.0.0-alpha.4]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.3...v4.0.0-alpha.4
 [4.0.0-alpha.3]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.2...v4.0.0-alpha.3
-[Unreleased]: https://github.com/schpet/linear-cli/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/schpet/linear-cli/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/schpet/linear-cli/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/schpet/linear-cli/compare/v2.6.0...v3.0.0
 [2.6.0]: https://github.com/schpet/linear-cli/compare/v2.5.0...v2.6.0
