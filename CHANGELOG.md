@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Highlights
+
+welcome to linear cli four-point-oh. some fun things in here are:
+
+- issue ids and other links now have OSC8 links - defaults to urls but can be customized
+- content with images now renders in your terminal via kitty graphics protocol
+- skills are now provided by the executable - run `linear skill setup` or `linear skill setup --force` to get it
+- changed up the git/jj integrations to be a bit less magic, so e.g. `linear issue git start ENG-123` instead of `linear issue start ENG-123` - similarly there's now @git and @jj references to look up issues by branches or commits
+- experimental templating layer using minijinja (this is gated behind an experimental flag), basically a crude thought experiment asking "what if this had [jj's sweet template system](https://docs.jj-vcs.dev/latest/templates/)"
+
+and a bunch of other stuff noted below! if i broke anything, please let me know in the issues.
+
 ### Changed
 
 - Project names link to Linear in `issue view`, `project list`, and `project view` on styled terminals. Pipes and unstyled terminals show the name.
