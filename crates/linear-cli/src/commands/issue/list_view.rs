@@ -83,13 +83,22 @@ pub fn cycle_short(
 }
 /// Whether an unfinished issue blocks `issue`.
 fn blocked(issue: &ListedIssue) -> bool {
-    issue.inverse_relations.nodes.iter().any(|relation| {
-        relation.r#type == "blocks"
-            && !matches!(
-                relation.issue.state.r#type.as_str(),
-                "completed" | "canceled"
-            )
-    })
+    issue
+        .inverse_relations
+        .nodes
+        .iter()
+        .any(|relation| blocks_actively(&relation.r#type, &relation.issue.state.r#type))
+}
+
+/// Whether an incoming relation of `relation_type`, from an issue whose
+/// workflow state has `source_state_type`, still blocks the issue it points at.
+pub(super) fn blocks_actively(relation_type: &str, source_state_type: &str) -> bool {
+    relation_type == "blocks" && unfinished(source_state_type)
+}
+
+/// Whether a workflow state of `state_type` leaves work outstanding.
+pub(super) fn unfinished(state_type: &str) -> bool {
+    !matches!(state_type, "completed" | "canceled")
 }
 struct TableLayout<'a> {
     team: bool,

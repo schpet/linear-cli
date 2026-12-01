@@ -165,11 +165,12 @@ pub struct IssueTransitionDetails {
     pub state: CurrentState,
 }
 
-#[derive(cynic::QueryFragment, Clone, Debug)]
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "WorkflowState")]
 pub struct CurrentState {
     pub name: String,
     #[cynic(rename = "type")]
+    #[serde(rename = "type")]
     pub state_type: String,
 }
 
