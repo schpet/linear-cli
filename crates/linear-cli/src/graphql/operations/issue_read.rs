@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use super::issue::CurrentState;
 use super::team::TeamKey;
 use crate::graphql::pagination::PageInfo;
 use crate::graphql::scalars::DateTime;
@@ -538,6 +539,19 @@ pub struct GetIssueDetailsIssueState {
     pub color: String,
 }
 
+/// The viewed issue's workflow state; `type` tells whether it still blocks
+/// the issues it blocks.
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "WorkflowState")]
+#[serde(rename_all = "camelCase")]
+pub struct ViewedIssueState {
+    pub name: String,
+    pub color: String,
+    #[cynic(rename = "type")]
+    #[serde(rename = "type")]
+    pub r#type: String,
+}
+
 #[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "User")]
 #[serde(rename_all = "camelCase")]
@@ -634,6 +648,64 @@ pub struct GetIssueDetailsIssueDocuments {
     pub page_info: PageInfo,
 }
 
+/// The issue on the other end of a relation with the viewed issue.
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "Issue")]
+#[serde(rename_all = "camelCase")]
+pub struct RelatedIssue {
+    pub id: cynic::Id,
+    pub identifier: String,
+    pub title: String,
+    pub url: String,
+    pub trashed: Option<bool>,
+    pub archived_at: Option<DateTime>,
+    pub state: CurrentState,
+}
+
+/// A relation the viewed issue has to another issue; `blocks` means it blocks
+/// `related_issue`.
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "IssueRelation")]
+#[serde(rename_all = "camelCase")]
+pub struct IssueRelation {
+    pub id: cynic::Id,
+    #[cynic(rename = "type")]
+    #[serde(rename = "type")]
+    pub r#type: String,
+    pub related_issue: RelatedIssue,
+}
+
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "IssueRelationConnection")]
+#[serde(transparent)]
+pub struct IssueRelations {
+    pub nodes: Vec<IssueRelation>,
+    #[serde(skip)]
+    pub page_info: PageInfo,
+}
+
+/// A relation another issue has to the viewed issue; `blocks` means `issue`
+/// blocks it.
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "IssueRelation")]
+#[serde(rename_all = "camelCase")]
+pub struct IssueInverseRelation {
+    pub id: cynic::Id,
+    #[cynic(rename = "type")]
+    #[serde(rename = "type")]
+    pub r#type: String,
+    pub issue: RelatedIssue,
+}
+
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "IssueRelationConnection")]
+#[serde(transparent)]
+pub struct IssueInverseRelations {
+    pub nodes: Vec<IssueInverseRelation>,
+    #[serde(skip)]
+    pub page_info: PageInfo,
+}
+
 #[derive(cynic::QueryFragment, Serialize, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "Issue")]
 #[serde(rename_all = "camelCase")]
@@ -645,7 +717,7 @@ pub struct GetIssueDetailsIssue {
     pub description: Option<String>,
     pub url: String,
     pub branch_name: String,
-    pub state: GetIssueDetailsIssueState,
+    pub state: ViewedIssueState,
     pub assignee: Option<GetIssueDetailsIssueAssignee>,
     pub delegate: Option<GetIssueDetailsIssueAssignee>,
     pub priority: WholeNumber,
@@ -658,6 +730,10 @@ pub struct GetIssueDetailsIssue {
     pub parent: Option<GetIssueDetailsIssueParent>,
     #[arguments(first : 250)]
     pub children: GetIssueDetailsIssueChildren,
+    #[arguments(first : 50)]
+    pub relations: IssueRelations,
+    #[arguments(first : 50)]
+    pub inverse_relations: IssueInverseRelations,
     #[arguments(first : 50)]
     pub attachments: GetIssueDetailsIssueAttachments,
     #[arguments(first : 50)]
@@ -736,7 +812,7 @@ pub struct GetIssueDetailsWithCommentsIssue {
     pub description: Option<String>,
     pub url: String,
     pub branch_name: String,
-    pub state: GetIssueDetailsIssueState,
+    pub state: ViewedIssueState,
     pub assignee: Option<GetIssueDetailsIssueAssignee>,
     pub delegate: Option<GetIssueDetailsIssueAssignee>,
     pub priority: WholeNumber,
@@ -749,6 +825,10 @@ pub struct GetIssueDetailsWithCommentsIssue {
     pub parent: Option<GetIssueDetailsIssueParent>,
     #[arguments(first : 250)]
     pub children: GetIssueDetailsIssueChildren,
+    #[arguments(first : 50)]
+    pub relations: IssueRelations,
+    #[arguments(first : 50)]
+    pub inverse_relations: IssueInverseRelations,
     #[arguments(first : 50, orderBy : createdAt)]
     pub comments: GetIssueDetailsWithCommentsIssueComments,
     #[arguments(first : 50)]
@@ -854,6 +934,50 @@ pub struct GetIssueChildrenPage {
 pub struct IssueChildrenPage {
     #[arguments(first: $first, after: $after)]
     pub children: GetIssueDetailsIssueChildren,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Query",
+    variables = "IssuePageVariables"
+)]
+pub struct GetIssueRelationsPage {
+    #[arguments(id: $id)]
+    pub issue: IssueRelationsPage,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Issue",
+    variables = "IssuePageVariables"
+)]
+pub struct IssueRelationsPage {
+    #[arguments(first: $first, after: $after)]
+    pub relations: IssueRelations,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Query",
+    variables = "IssuePageVariables"
+)]
+pub struct GetIssueInverseRelationsPage {
+    #[arguments(id: $id)]
+    pub issue: IssueInverseRelationsPage,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Issue",
+    variables = "IssuePageVariables"
+)]
+pub struct IssueInverseRelationsPage {
+    #[arguments(first: $first, after: $after)]
+    pub inverse_relations: IssueInverseRelations,
 }
 
 #[derive(cynic::QueryFragment, Debug)]

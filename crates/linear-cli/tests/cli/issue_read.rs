@@ -13,7 +13,7 @@ fn issue(comments: bool) -> Value {
         "description": "## Body\n\nPlain **bold** text.",
         "url": "https://linear.app/acme/issue/ENG-1/fix-the-widget",
         "branchName": "eng-1-fix-the-widget",
-        "state": { "name": "Started", "color": "#123456" },
+        "state": { "name": "Started", "color": "#123456", "type": "started" },
         "assignee": { "name": "alice", "displayName": "Alice Example" },
         "delegate": null,
         "priority": 2,
@@ -37,6 +37,8 @@ fn issue(comments: bool) -> Value {
             "url": "https://linear.app/acme/issue/ENG-2/child-work",
             "state": { "name": "Started", "color": "#112233" }
         }] },
+        "relations": { "nodes": [] },
+        "inverseRelations": { "nodes": [] },
         "attachments": { "nodes": [{
             "id": "att-1", "title": "Design doc", "url": "https://example.com/docs",
             "subtitle": "Reference", "sourceType": "github", "metadata": { "nested": true },
@@ -58,7 +60,15 @@ fn issue(comments: bool) -> Value {
             comment("resolved", "Resolved thread body", None, Some("2024-01-02T00:00:00.000Z")),
         ] });
     }
-    for key in ["labels", "children", "attachments", "documents", "comments"] {
+    for key in [
+        "labels",
+        "children",
+        "relations",
+        "inverseRelations",
+        "attachments",
+        "documents",
+        "comments",
+    ] {
         if let Some(connection) = issue.get_mut(key) {
             connection["pageInfo"] = json!({ "hasNextPage": false, "endCursor": null });
         }
@@ -628,6 +638,312 @@ fn view_puts_each_metadata_field_on_its_own_line() {
             assert!(query.contains(field), "{field} missing from {query}");
         }
     }
+}
+
+/// An incoming relation: `identifier` relates to the viewed issue with
+/// `relation_type`, from a workflow state of `state_type`.
+fn incoming(relation_type: &str, identifier: &str, title: &str, state_type: &str) -> Value {
+    let number = identifier.trim_start_matches("ENG-");
+    json!({
+        "id": format!("rel-{number}"),
+        "type": relation_type,
+        "issue": {
+            "id": format!("issue-{number}"),
+            "identifier": identifier,
+            "title": title,
+            "url": format!("https://linear.app/acme/issue/{identifier}/blocker"),
+            "trashed": null,
+            "archivedAt": null,
+            "state": { "name": format!("{state_type} state"), "type": state_type }
+        }
+    })
+}
+
+/// An outgoing relation: the viewed issue relates to `identifier` with
+/// `relation_type`, and `identifier` is in a workflow state of `state_type`.
+fn outgoing(relation_type: &str, identifier: &str, title: &str, state_type: &str) -> Value {
+    let mut relation = incoming(relation_type, identifier, title, state_type);
+    let object = relation.as_object_mut().expect("relation object");
+    let issue = object.remove("issue").expect("relation issue");
+    object.insert("relatedIssue".to_owned(), issue);
+    relation
+}
+
+/// ENG-1 with blockers and blocked issues in every state, and relations of
+/// other types.
+fn blocked_issue(comments: bool) -> Value {
+    let mut archived = incoming("blocks", "ENG-7", "Publish the schema", "unstarted");
+    archived["issue"]["archivedAt"] = json!("2024-01-05T00:00:00.000Z");
+    let mut deleted = incoming("blocks", "ENG-8", "Recover the data", "backlog");
+    deleted["issue"]["trashed"] = json!(true);
+    let mut value = issue(comments);
+    value["inverseRelations"]["nodes"] = json!([
+        incoming("blocks", "ENG-3", "Ship the\nAPI *now*", "started"),
+        incoming("blocks", "ENG-4", "Old prerequisite", "completed"),
+        incoming("blocks", "ENG-5", "Dropped idea", "canceled"),
+        incoming("related", "ENG-6", "Nearby work", "started"),
+        archived,
+        deleted,
+        incoming("duplicate", "ENG-9", "Same widget", "started"),
+    ]);
+    let mut archived_follow_up = outgoing("blocks", "ENG-14", "Archived follow-up", "started");
+    archived_follow_up["relatedIssue"]["archivedAt"] = json!("2024-01-06T00:00:00.000Z");
+    value["relations"]["nodes"] = json!([
+        outgoing("blocks", "ENG-11", "Update the\ndocs", "unstarted"),
+        outgoing("blocks", "ENG-12", "Finished follow-up", "completed"),
+        outgoing("related", "ENG-13", "Sibling work", "started"),
+        archived_follow_up,
+    ]);
+    value
+}
+
+#[test]
+fn view_names_each_unfinished_blocker_and_blocked_issue_under_the_state() {
+    for (operation, comments) in [
+        ("GetIssueDetailsWithComments", true),
+        ("GetIssueDetails", false),
+    ] {
+        let api = MockLinear::start();
+        api.on(operation, details(blocked_issue(comments)))
+            .on(operation, details(blocked_issue(comments)));
+        let cli = Cli::for_api(&api);
+        let mut args = vec!["issue", "view", "ENG-1", "--no-download"];
+        if !comments {
+            args.push("--no-comments");
+        }
+        let run = cli.run(&args);
+        run.success().stdout_has(
+            "State: Started\n\
+             Blocked by: ENG-3 — Ship the API *now*\n\
+             Blocked by: ENG-7 [archived] — Publish the schema\n\
+             Blocked by: ENG-8 [deleted] — Recover the data\n\
+             Blocks: ENG-11 — Update the docs\n\
+             Blocks: ENG-14 [archived] — Archived follow-up\n\
+             Priority: ▄▆█\n",
+        );
+        for absent in [
+            "Old prerequisite",
+            "Dropped idea",
+            "Nearby work",
+            "Same widget",
+            "Finished follow-up",
+            "Sibling work",
+        ] {
+            assert!(!run.stdout.contains(absent), "{absent} shown in {run}");
+        }
+        let json = cli
+            .run(&[args.as_slice(), &["--json"]].concat())
+            .success()
+            .json();
+        assert_json(&json, &view_json(blocked_issue(comments)));
+        assert_eq!(
+            json["inverseRelations"][0]["issue"]["title"],
+            "Ship the\nAPI *now*"
+        );
+        assert_eq!(
+            json["relations"][0]["relatedIssue"]["title"],
+            "Update the\ndocs"
+        );
+        for request in api.requests() {
+            let query = request.query.replace(char::is_whitespace, "");
+            for selection in [
+                "relations(first:50){nodes{idtyperelatedIssue{ididentifiertitleurltrashedarchivedAtstate{nametype}}}pageInfo{hasNextPageendCursor}}",
+                "inverseRelations(first:50){nodes{idtypeissue{ididentifiertitleurltrashedarchivedAtstate{nametype}}}pageInfo{hasNextPageendCursor}}",
+            ] {
+                assert!(query.contains(selection), "{}", request.query);
+            }
+        }
+    }
+}
+
+#[test]
+fn view_stops_listing_blocked_issues_once_the_issue_is_finished() {
+    for state_type in ["completed", "canceled"] {
+        let mut value = blocked_issue(false);
+        value["state"] = json!({ "name": "Done", "color": "#123456", "type": state_type });
+        let api = MockLinear::start();
+        api.on("GetIssueDetails", details(value.clone()))
+            .on("GetIssueDetails", details(value.clone()));
+        let cli = Cli::for_api(&api);
+        let args = ["issue", "view", "ENG-1", "--no-comments", "--no-download"];
+        let run = cli.run(&args);
+        run.success().stdout_has(
+            "State: Done\n\
+             Blocked by: ENG-3 — Ship the API *now*\n\
+             Blocked by: ENG-7 [archived] — Publish the schema\n\
+             Blocked by: ENG-8 [deleted] — Recover the data\n\
+             Priority: ▄▆█\n",
+        );
+        assert!(!run.stdout.contains("Blocks:"), "{run}");
+        let json = cli
+            .run(&[args.as_slice(), &["--json"]].concat())
+            .success()
+            .json();
+        assert_json(&json, &view_json(value));
+    }
+}
+
+#[test]
+fn view_links_each_blocker_and_blocked_issue_on_a_terminal() {
+    let api = MockLinear::start();
+    api.on("GetIssueDetails", details(blocked_issue(false)));
+    let run = Cli::for_api(&api).env_remove("NO_COLOR").run_tty(
+        &[
+            "issue",
+            "view",
+            "ENG-1",
+            "--no-comments",
+            "--no-download",
+            "--no-pager",
+        ],
+        &[],
+    );
+    run.success()
+        .stdout_has("Blocked by: ENG-3 — Ship the API *now*")
+        .stdout_has("Blocked by: ENG-8 [deleted] — Recover the data")
+        .stdout_has("Blocks: ENG-11 — Update the docs");
+    for identifier in ["ENG-3", "ENG-7", "ENG-8", "ENG-11", "ENG-14"] {
+        run.assert_link_label(
+            &format!("https://linear.app/acme/issue/{identifier}/blocker"),
+            identifier,
+        );
+    }
+}
+
+#[test]
+fn view_finds_relations_on_later_pages() {
+    for (operation, comments, json) in [
+        ("GetIssueDetailsWithComments", true, false),
+        ("GetIssueDetails", false, true),
+    ] {
+        let mut first = issue(comments);
+        first["inverseRelations"] = json!({
+            "nodes": [incoming("related", "ENG-6", "Nearby work", "started")],
+            "pageInfo": { "hasNextPage": true, "endCursor": "relation-cursor" }
+        });
+        first["relations"] = json!({
+            "nodes": [outgoing("related", "ENG-13", "Sibling work", "started")],
+            "pageInfo": { "hasNextPage": true, "endCursor": "outgoing-cursor" }
+        });
+        let api = MockLinear::start();
+        api.on(operation, details(first))
+            .on(
+                "GetIssueInverseRelationsPage",
+                json!({ "issue": { "inverseRelations": {
+                    "nodes": [incoming("blocks", "ENG-3", "Ship the API", "started")],
+                    "pageInfo": { "hasNextPage": false, "endCursor": null }
+                } } }),
+            )
+            .on(
+                "GetIssueRelationsPage",
+                json!({ "issue": { "relations": {
+                    "nodes": [outgoing("blocks", "ENG-11", "Update the docs", "unstarted")],
+                    "pageInfo": { "hasNextPage": false, "endCursor": null }
+                } } }),
+            );
+        let mut args = vec!["issue", "view", "ENG-1", "--no-download"];
+        if !comments {
+            args.push("--no-comments");
+        }
+        if json {
+            args.push("--json");
+        }
+        let run = Cli::for_api(&api).run(&args);
+        if json {
+            let json = run.success().json();
+            let ids = |key: &str| {
+                nodes(&json[key])
+                    .iter()
+                    .map(|node| node["id"].as_str().expect("id").to_owned())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ids("inverseRelations"), ["rel-6", "rel-3"]);
+            assert_eq!(ids("relations"), ["rel-13", "rel-11"]);
+        } else {
+            run.success().stdout_has(
+                "State: Started\n\
+                 Blocked by: ENG-3 — Ship the API\n\
+                 Blocks: ENG-11 — Update the docs\n\
+                 Priority:",
+            );
+        }
+        for (operation, cursor, selection) in [
+            (
+                "GetIssueInverseRelationsPage",
+                "relation-cursor",
+                "inverseRelations(first:$first,after:$after){nodes{idtypeissue{ididentifiertitleurltrashedarchivedAtstate{nametype}}}pageInfo{hasNextPageendCursor}}",
+            ),
+            (
+                "GetIssueRelationsPage",
+                "outgoing-cursor",
+                "relations(first:$first,after:$after){nodes{idtyperelatedIssue{ididentifiertitleurltrashedarchivedAtstate{nametype}}}pageInfo{hasNextPageendCursor}}",
+            ),
+        ] {
+            assert_eq!(
+                api.variables(operation),
+                json!({ "id": "ENG-1", "first": 100, "after": cursor })
+            );
+            let page = api
+                .requests()
+                .into_iter()
+                .find(|request| request.query.contains(operation))
+                .expect("relation page request")
+                .query
+                .replace(char::is_whitespace, "");
+            assert!(page.contains(selection), "{page}");
+        }
+    }
+}
+
+#[test]
+fn view_multiple_relation_page_failure_has_no_partial_output() {
+    for (key, operation) in [
+        ("inverseRelations", "GetIssueInverseRelationsPage"),
+        ("relations", "GetIssueRelationsPage"),
+    ] {
+        let api = MockLinear::start();
+        api.on_variables(
+            "GetIssueDetails",
+            json!({ "id": "ENG-21" }),
+            details(numbered_issue(21, false)),
+        );
+        let mut value = numbered_issue(22, false);
+        value[key]["pageInfo"] = json!({ "hasNextPage": true, "endCursor": "next" });
+        api.on_variables("GetIssueDetails", json!({ "id": "ENG-22" }), details(value));
+        api.on_error(operation, "Could not load relations");
+        let run = Cli::for_api(&api).run(&["issue", "view", "ENG-21", "ENG-22", "--no-comments"]);
+        run.failure()
+            .stderr_has("ENG-22")
+            .stderr_has("Could not load relations");
+        assert!(run.stdout.is_empty(), "{run}");
+    }
+}
+
+#[test]
+fn view_exposes_blocking_relations_to_custom_metadata_templates() {
+    let api = MockLinear::start();
+    api.on("GetIssueDetails", details(blocked_issue(false)));
+    let cli = Cli::for_api(&api).file(
+        "cwd/.linear.toml",
+        r#"[experimental]
+templates = true
+[templates]
+issue_view = '{% include "issue_view_metadata" %}'
+issue_view_metadata = '''{% for b in display.blocked_by %}waits on {{ b.identifier }}{{ b.lifecycle_marker }} ({{ b.state.type }}): {{ b.title }}
+{% endfor %}{% for b in display.blocks %}holds up {{ b.identifier }}{{ b.lifecycle_marker }} ({{ b.state.type }}): {{ b.title }}
+{% endfor %}{{ issue.inverseRelations | length }} incoming, {{ issue.relations | length }} outgoing'''
+"#,
+    );
+    let run = cli.run(&["issue", "view", "ENG-1", "--no-comments", "--no-download"]);
+    assert_eq!(
+        run.success().stdout,
+        "waits on ENG-3 (started): Ship the API *now*\n\
+         waits on ENG-7 [archived] (unstarted): Publish the schema\n\
+         waits on ENG-8 [deleted] (backlog): Recover the data\n\
+         holds up ENG-11 (unstarted): Update the docs\n\
+         holds up ENG-14 [archived] (started): Archived follow-up\n\
+         7 incoming, 4 outgoing\n"
+    );
 }
 
 #[test]
@@ -3813,7 +4129,7 @@ issue_view = '''{{ label("footer", label("field_label", hyperlink(issue.url, iss
 fn view_does_not_evaluate_formatters_for_omitted_sections() {
     let api = MockLinear::start();
     for _ in 0..3 {
-        api.on("GetIssueDetailsWithComments", details(issue(true)));
+        api.on("GetIssueDetailsWithComments", details(blocked_issue(true)));
     }
     let cli = Cli::for_api(&api).file(
         "cwd/.linear.toml",

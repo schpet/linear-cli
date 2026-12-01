@@ -45,7 +45,9 @@ issue_view_metadata = '''
 {% if lifecycle.kind == "deleted" %}{{ label("field_label", "Deleted:") }} {% if lifecycle.date %}{{ lifecycle.date }} (in trash; restore it in Linear to edit or comment){% else %}In trash; restore it in Linear to edit or comment{% endif %}
 {% elif lifecycle.kind == "archived" %}{{ label("field_label", "Archived:") }} {{ lifecycle.date }}
 {% endif %}{{ label("field_label", "State:") }} {{ issue.state.name }}{% if lifecycle.kind != "active" %} ({{ lifecycle.kind }}){% endif %}
-{{ label("field_label", "Priority:") }} {{ display.priority }}
+{% for blocker in display.blocked_by %}{{ label("field_label", "Blocked by:") }} {{ format_issue_id(blocker) }}{{ blocker.lifecycle_marker }} — {{ blocker.title }}
+{% endfor %}{% for blocked in display.blocks %}{{ label("field_label", "Blocks:") }} {{ format_issue_id(blocked) }}{{ blocked.lifecycle_marker }} — {{ blocked.title }}
+{% endfor %}{{ label("field_label", "Priority:") }} {{ display.priority }}
 {{ label("field_label", "Assignee:") }} {% if issue.assignee %}@{{ issue.assignee.displayName }}{% else %}Unassigned{% endif %}
 {% if issue.delegate %}{{ label("field_label", "Delegate:") }} @{{ issue.delegate.displayName }}
 {% endif %}{% set project_name = format_project_name(issue.project) %}{% if project_name %}{{ label("field_label", "Project:") }} {{ project_name }}
@@ -215,6 +217,10 @@ linear issue url ENG-123           # print just the URL
 
 `issue view --json` prints an object for one issue and an array when several
 are named. If any of them cannot be fetched, the command fails and prints none.
+Under the state, the view lists unfinished issues it is `Blocked by:` and
+`Blocks:`. JSON has all relations: `inverseRelations` (other side `issue`) and
+`relations` (`relatedIssue`). A `blocks` relation is current while the blocking
+issue's `state.type` is neither `completed` nor `canceled`.
 The human-readable view uses `issue_view`. With experimental templates enabled,
 customize its heading, metadata, description, footer, or the entire layout.
 Inspect the shipped view with `linear config get templates.issue_view --defaults`.

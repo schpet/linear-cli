@@ -5,6 +5,7 @@ use crate::commands::comments;
 use crate::graphql::pagination::{self, Page, PageInfo};
 use crate::graphql::scalars::TimelessDate;
 use crate::platform::kitty::InlineImages;
+use crate::platform::terminal_text::single_line;
 use crate::refs::IssueReference;
 use crate::templates::markdown::{push_markdown_label, push_markdown_link};
 use crate::templates::{
@@ -233,6 +234,8 @@ impl Fetched {
                 labels: i.labels,
                 parent: i.parent,
                 children: i.children,
+                relations: i.relations,
+                inverse_relations: i.inverse_relations,
                 comments: GetIssueDetailsWithCommentsIssueComments {
                     nodes: vec![],
                     page_info: PageInfo {
@@ -249,8 +252,8 @@ impl Fetched {
         }
     }
 }
-/// The issue with every label, sub-issue, attachment, document and, with
-/// `comments`, comment. Collections longer than the page that came with the
+/// The issue with every label, sub-issue, relation, attachment, document
+/// and, with `comments`, comment. Collections longer than the page that came with the
 /// issue are fetched page by page.
 pub async fn fetch(client: &LinearClient, id: String, comments: bool) -> Result<Fetched, Error> {
     let missing = || Error::not_found("Issue", &id);
@@ -263,6 +266,8 @@ pub async fn fetch(client: &LinearClient, id: String, comments: bool) -> Result<
         let lists = Lists {
             labels: &mut issue.labels,
             children: &mut issue.children,
+            relations: &mut issue.relations,
+            inverse_relations: &mut issue.inverse_relations,
             attachments: &mut issue.attachments,
             documents: &mut issue.documents,
         };
@@ -292,6 +297,8 @@ pub async fn fetch(client: &LinearClient, id: String, comments: bool) -> Result<
         let lists = Lists {
             labels: &mut issue.labels,
             children: &mut issue.children,
+            relations: &mut issue.relations,
+            inverse_relations: &mut issue.inverse_relations,
             attachments: &mut issue.attachments,
             documents: &mut issue.documents,
         };
@@ -304,6 +311,8 @@ pub async fn fetch(client: &LinearClient, id: String, comments: bool) -> Result<
 struct Lists<'a> {
     labels: &'a mut IssueLabels,
     children: &'a mut GetIssueDetailsIssueChildren,
+    relations: &'a mut IssueRelations,
+    inverse_relations: &'a mut IssueInverseRelations,
     attachments: &'a mut GetIssueDetailsIssueAttachments,
     documents: &'a mut GetIssueDetailsIssueDocuments,
 }
@@ -314,6 +323,8 @@ impl Lists<'_> {
         let Self {
             labels,
             children,
+            relations,
+            inverse_relations,
             attachments,
             documents,
         } = self;
@@ -339,6 +350,33 @@ impl Lists<'_> {
                 Ok(Page {
                     nodes: children.nodes,
                     page_info: children.page_info,
+                })
+            },
+        )
+        .await?;
+        relations.nodes = rest(
+            &mut relations.nodes,
+            &relations.page_info,
+            |after, first| async move {
+                let data: GetIssueRelationsPage = client.query(page(id, after, first)).await?;
+                let relations = data.issue.relations;
+                Ok(Page {
+                    nodes: relations.nodes,
+                    page_info: relations.page_info,
+                })
+            },
+        )
+        .await?;
+        inverse_relations.nodes = rest(
+            &mut inverse_relations.nodes,
+            &inverse_relations.page_info,
+            |after, first| async move {
+                let data: GetIssueInverseRelationsPage =
+                    client.query(page(id, after, first)).await?;
+                let relations = data.issue.inverse_relations;
+                Ok(Page {
+                    nodes: relations.nodes,
+                    page_info: relations.page_info,
                 })
             },
         )
@@ -573,6 +611,8 @@ struct Body {
 #[derive(Serialize)]
 struct BodyDisplay<'a> {
     lifecycle: LifecycleDisplay,
+    blocked_by: Vec<Value>,
+    blocks: Vec<Value>,
     priority: String,
     cycle: Option<String>,
     creator: Option<&'a str>,
@@ -672,8 +712,30 @@ fn body_context(issue: &Issue, now: DateTime<Utc>, issue_ids: &Arc<IssueIds>) ->
         .iter()
         .map(hierarchy_issue)
         .collect::<Value>();
+    let blocked_by = issue
+        .inverse_relations
+        .nodes
+        .iter()
+        .filter(|relation| {
+            super::list_view::blocks_actively(&relation.r#type, &relation.issue.state.state_type)
+        })
+        .map(|relation| related_issue(&relation.issue))
+        .collect();
+    let blocks = issue
+        .relations
+        .nodes
+        .iter()
+        .filter(|relation| {
+            relation.r#type == "blocks"
+                && super::list_view::unfinished(&issue.state.r#type)
+                && super::list_view::unfinished(&relation.related_issue.state.state_type)
+        })
+        .map(|relation| related_issue(&relation.related_issue))
+        .collect();
     let display = BodyDisplay {
         lifecycle: lifecycle.into(),
+        blocked_by,
+        blocks,
         priority: super::list_view::priority(issue.priority),
         cycle: issue.cycle.as_ref().map(|cycle| cycle_label(issue, cycle)),
         creator: issue.creator.as_ref().and_then(user_name),
@@ -690,6 +752,21 @@ fn body_context(issue: &Issue, now: DateTime<Utc>, issue_ids: &Arc<IssueIds>) ->
         issue: merge_maps([data, context! { parent, children }]),
         display: merge_maps([Value::from(Serde(display)), Value::from_object(identifier)]),
     }
+}
+
+/// An issue blocking or blocked by the viewed one, for templates: its fields
+/// as fetched, with a one-line title, the lifecycle marker its ID takes, and
+/// its workspace.
+fn related_issue(source: &RelatedIssue) -> Value {
+    let reference = IssueReference::new(&source.identifier, Some(&source.url));
+    merge_maps([
+        Value::from(Serde(source)),
+        context! {
+            title => single_line(&source.title),
+            lifecycle_marker => Lifecycle::of(source.trashed, source.archived_at).marker(),
+            workspace_url_key => reference.workspace_url_key,
+        },
+    ])
 }
 
 fn cycle_label(issue: &Issue, cycle: &GetIssuesForStateIssuesNodesCycle) -> String {
