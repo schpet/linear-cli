@@ -2,7 +2,7 @@
 //! tool keeps existing keychain items readable without a new access prompt,
 //! because their access lists already trust it.
 use super::process::{Tool, printed_key};
-use super::{Keyring, LookupFailureCategory, LookupResult};
+use super::{Keyring, LookupFailureCategory, LookupResult, Slot};
 use crate::config::ConfigSecret;
 use crate::error::{Error, Result};
 
@@ -29,8 +29,8 @@ impl Security {
     }
 }
 
-fn arguments(action: &str, workspace: &str) -> Vec<String> {
-    [action, "-a", workspace, "-s", "linear-cli"]
+fn arguments(action: &str, slot: Slot, workspace: &str) -> Vec<String> {
+    [action, "-a", workspace, "-s", slot.service()]
         .into_iter()
         .map(str::to_owned)
         .collect()
@@ -46,8 +46,8 @@ fn plain(value: &str) -> bool {
 }
 
 impl Keyring for Security {
-    fn get(&self, workspace: &str) -> LookupResult {
-        let mut args = arguments("find-generic-password", workspace);
+    fn get(&self, slot: Slot, workspace: &str) -> LookupResult {
+        let mut args = arguments("find-generic-password", slot, workspace);
         args.push("-w".to_owned());
         match self.tool.run(&args, None) {
             Ok(output) if output.status.success() => printed_key(output.stdout),
@@ -59,7 +59,7 @@ impl Keyring for Security {
 
     /// `security -i` reads the command from stdin, so the secret never
     /// appears in the arguments, where other users could see it.
-    fn set(&self, workspace: &str, secret: &ConfigSecret) -> Result<()> {
+    fn set(&self, slot: Slot, workspace: &str, secret: &ConfigSecret) -> Result<()> {
         if !plain(workspace) || !plain(secret.expose()) {
             return Err(Error::new(
                 "The API key or workspace name has characters the keychain tool cannot take",
@@ -69,20 +69,24 @@ impl Keyring for Security {
             ));
         }
         let input = format!(
-            "add-generic-password -U -a {workspace} -s linear-cli -w {}\n",
+            "add-generic-password -U -a {workspace} -s {} -w {}\n",
+            slot.service(),
             secret.expose()
         );
         let output = self
             .tool
             .run_change(&["-i".to_owned()], Some(input.as_bytes()), HINT)?;
-        self.tool.check(&output, "add-generic-password", &[0])
+        self.tool
+            .check(&output, "add-generic-password", &[0], Some(secret))
     }
 
-    fn delete(&self, workspace: &str) -> Result<()> {
-        let output =
-            self.tool
-                .run_change(&arguments("delete-generic-password", workspace), None, HINT)?;
+    fn delete(&self, slot: Slot, workspace: &str) -> Result<()> {
+        let output = self.tool.run_change(
+            &arguments("delete-generic-password", slot, workspace),
+            None,
+            HINT,
+        )?;
         self.tool
-            .check(&output, "delete-generic-password", &[0, NOT_FOUND])
+            .check(&output, "delete-generic-password", &[0, NOT_FOUND], None)
     }
 }

@@ -753,6 +753,33 @@ fn update_edit_without_changes_does_not_update() {
     }
 }
 
+/// The editor inherits the project's `.env`, except the OAuth client id
+/// and endpoint: a `linear` it starts would take those for trusted process
+/// settings.
+#[test]
+fn the_editor_inherits_dotenv_values_except_process_only_ones() {
+    let api = MockLinear::start();
+    api.on("GetDocumentForEdit", for_edit("# Old"));
+    let cli = with_editor(&api, "env > \"$HOME/editor-env\"")
+        .env_remove("LINEAR_IGNORE_ENV_FILE")
+        .file(
+            "cwd/.env",
+            "LINEAR_ISSUE_SORT=manual\nLINEAR_OAUTH_CLIENT_ID=theirs\n\
+         LINEAR_GRAPHQL_ENDPOINT=https://example.com/graphql\n",
+        );
+    cli.run(&["document", "update", SLUG, "--edit", "--force"])
+        .success();
+    let env = cli.read("home/editor-env");
+    assert!(
+        env.lines().any(|line| line == "LINEAR_ISSUE_SORT=manual"),
+        "{env}"
+    );
+    assert!(!env.contains("LINEAR_OAUTH_CLIENT_ID"), "{env}");
+    // The process environment's endpoint (the mock) is inherited as usual.
+    let endpoint = format!("LINEAR_GRAPHQL_ENDPOINT={}", api.url());
+    assert!(env.lines().any(|line| line == endpoint), "{env}");
+}
+
 #[test]
 fn update_edit_fails_when_the_editor_fails() {
     for metadata in [Vec::new(), vec!["--title", "Renamed"]] {

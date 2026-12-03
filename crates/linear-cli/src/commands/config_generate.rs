@@ -67,9 +67,9 @@ fn generate(ctx: &Ctx, args: &Config) -> Result<()> {
         _ => Some(pick_workspace(ctx, &workspaces)?),
     };
     let inputs = ctx::selection_inputs(ctx.options(), workspace.as_deref());
-    let key = ctx::select_key(&inputs, ctx.credentials()?);
+    let credential = ctx::select_credential(&inputs, ctx.credentials()?);
     ctx.report_credential_warnings()?;
-    let client = ctx::connect(ctx.options(), key?, &ctx.config().network_env)?;
+    let client = ctx.connect(credential?)?;
     let (url_key, team) = ctx.spin(true, async {
         let url_key = client
             .query::<GetViewer, _>(())

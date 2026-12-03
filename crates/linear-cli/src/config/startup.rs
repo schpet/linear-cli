@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 
+use crate::auth::credential::ClientId;
 use crate::error::Error;
 use crate::platform::style;
 
@@ -97,6 +98,17 @@ pub struct StartupConfig {
     pub kitty_graphics: bool,
     /// Process `LESSUTFCHARDEF`, extended for the pager when it shows images.
     pub less_utf_chardef: Option<String>,
+    /// `LINEAR_OAUTH_CLIENT_ID`, the OAuth app new logins use instead of the
+    /// built-in one. Read only from the process environment, never from a
+    /// `.env` or config file, so a repository cannot swap in its own app.
+    pub oauth_client_id: Option<ClientId>,
+    /// The `.env` file that sets `LINEAR_OAUTH_CLIENT_ID` while the process
+    /// environment does not. The value is ignored; an OAuth login says so.
+    pub dotenv_oauth_client_id: Option<std::path::PathBuf>,
+    /// The process looks like it runs where no browser can open: an SSH
+    /// session (`SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY` set) or, on
+    /// Linux, no display (neither `DISPLAY` nor `WAYLAND_DISPLAY` set).
+    pub headless: bool,
 }
 
 impl fmt::Debug for StartupConfig {
@@ -170,6 +182,50 @@ fn settings(process: &ProcessEnvSnapshot, dotenv: Option<&SelectedEnv>) -> Displ
         None => matches!(process.inputs.env("LINEAR_DEBUG"), Some("1" | "true")),
     };
     DisplaySettings { debug, no_color }
+}
+
+/// The name of the variable that overrides the built-in OAuth client id.
+const OAUTH_CLIENT_ID_VAR: &str = "LINEAR_OAUTH_CLIENT_ID";
+
+/// Variables whose source matters: the OAuth client id is honored only
+/// from the process environment, and a GraphQL endpoint from a `.env` file
+/// may not receive OAuth tokens where a process one may. A `.env` value is
+/// kept out of child processes, so a `linear` they start does not take it
+/// for a process setting; one started in the same directory reads the
+/// `.env` file itself and sees it for what it is.
+const PROCESS_ONLY_VARS: [&str; 2] = [OAUTH_CLIENT_ID_VAR, "LINEAR_GRAPHQL_ENDPOINT"];
+
+/// `LINEAR_OAUTH_CLIENT_ID` from the process environment only. A value that
+/// is set must be a valid client id; an empty one is refused too.
+fn oauth_client_id(process: &ProcessEnvSnapshot) -> Result<Option<ClientId>, Error> {
+    let Some(value) = process.inputs.env(OAUTH_CLIENT_ID_VAR) else {
+        return Ok(None);
+    };
+    ClientId::new(value).map(Some).map_err(|problem| {
+        Error::invalid(format!(
+            "invalid {OAUTH_CLIENT_ID_VAR} from process environment: {problem}"
+        ))
+        .with_hint(format!(
+            "Set {OAUTH_CLIENT_ID_VAR} to your OAuth app's client id, or unset it to use the \
+             CLI's own app."
+        ))
+    })
+}
+
+/// Whether no browser can be opened for the user: see
+/// [`StartupConfig::headless`]. Empty variables count as unset.
+fn headless(process: &ProcessEnvSnapshot) -> bool {
+    let set = |name: &str| {
+        process
+            .inputs
+            .env(name)
+            .is_some_and(|value| !value.is_empty())
+    };
+    let ssh = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
+        .into_iter()
+        .any(set);
+    let no_display = cfg!(target_os = "linux") && !set("DISPLAY") && !set("WAYLAND_DISPLAY");
+    ssh || no_display
 }
 
 fn option_error(error: ConfigOptionError) -> Error {
@@ -311,6 +367,22 @@ pub fn load_startup(
         Ok(options) => options,
         Err(error) => return fail(display, diagnostics, option_error(error)),
     };
+    let oauth_client_id = match oauth_client_id(process) {
+        Ok(client_id) => client_id,
+        Err(error) => return fail(display, diagnostics, error),
+    };
+    let dotenv_oauth_client_id = dotenv
+        .applied
+        .keys()
+        .any(|name| {
+            if process.inputs.os == OsFamily::Windows {
+                name.eq_ignore_ascii_case(OAUTH_CLIENT_ID_VAR)
+            } else {
+                name == OAUTH_CLIENT_ID_VAR
+            }
+        })
+        .then(|| dotenv.source_path.clone())
+        .flatten();
     let overlay = dotenv
         .applied
         .into_iter()
@@ -321,6 +393,7 @@ pub fn load_startup(
                 name.clone()
             };
             !process.inputs.process_env.contains_key(&normalized)
+                && !PROCESS_ONLY_VARS.contains(&normalized.as_str())
         })
         .collect();
     let child_env = ChildEnvOverlay {
@@ -346,6 +419,9 @@ pub fn load_startup(
             network_env: NetworkEnv::from_process(process),
             kitty_graphics: crate::platform::kitty::supported(|name| process.inputs.env(name)),
             less_utf_chardef: process.inputs.env("LESSUTFCHARDEF").map(str::to_owned),
+            oauth_client_id,
+            dotenv_oauth_client_id,
+            headless: headless(process),
         }),
     }
 }

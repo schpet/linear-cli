@@ -302,10 +302,14 @@ pub struct ResolvedEndpoint {
 }
 
 impl ResolvedEndpoint {
+    /// An endpoint as if resolved from `source`, for tests elsewhere.
+    #[cfg(test)]
+    pub(crate) fn new(value: EndpointUrl, source: EndpointSource) -> Self {
+        Self { value, source }
+    }
     pub fn value(&self) -> &EndpointUrl {
         &self.value
     }
-    #[cfg(test)]
     pub fn source(&self) -> &EndpointSource {
         &self.source
     }

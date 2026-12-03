@@ -115,20 +115,51 @@ impl Tool {
         })
     }
 
-    /// Fails unless the tool exited with one of `accepted`.
-    pub fn check(&self, output: &Output, action: &str, accepted: &[i32]) -> Result<(), Error> {
+    /// Fails unless the tool exited with one of `accepted`. The failure
+    /// quotes the tool's stderr with every copy of `secret` (the value a
+    /// store sent it) replaced, since a tool may echo its input.
+    pub fn check(
+        &self,
+        output: &Output,
+        action: &str,
+        accepted: &[i32],
+        secret: Option<&ConfigSecret>,
+    ) -> Result<(), Error> {
         let code = output.status.code();
         if code.is_some_and(|code| accepted.contains(&code)) {
             return Ok(());
         }
         let status = code.map_or_else(|| output.status.to_string(), |code| format!("exit {code}"));
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = match secret {
+            Some(secret) => redact(&output.stderr, secret.expose().as_bytes()),
+            None => output.stderr.clone(),
+        };
+        let stderr = String::from_utf8_lossy(&stderr);
         Err(Error::new(format!(
             "{} {action} failed ({status}): {}",
             self.name,
             stderr.trim()
         )))
     }
+}
+
+/// `bytes` with every occurrence of `secret` replaced by `<redacted>`.
+fn redact(bytes: &[u8], secret: &[u8]) -> Vec<u8> {
+    if secret.is_empty() {
+        return bytes.to_vec();
+    }
+    let mut redacted = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        if rest.starts_with(secret) {
+            redacted.extend_from_slice(b"<redacted>");
+            rest = rest.get(secret.len()..).unwrap_or_default();
+        } else if let Some((first, tail)) = rest.split_first() {
+            redacted.push(*first);
+            rest = tail;
+        }
+    }
+    redacted
 }
 
 /// Runs `command` to completion, feeding `input` on stdin.

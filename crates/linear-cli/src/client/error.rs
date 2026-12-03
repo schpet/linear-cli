@@ -12,6 +12,7 @@ use super::content_type;
 use crate::error::{Error, Failure};
 use crate::graphql::envelope::{
     ResponseError, ResponseGraphQlError, graphql_failure, graphql_message,
+    names_authentication_error,
 };
 
 /// A `reqwest::Error` with its URL removed before it is stored or chained.
@@ -27,7 +28,7 @@ impl SanitizedReqwestError {
 
     /// The innermost message of the source chain (for example the OS
     /// connection error), used to give failures a concrete reason.
-    pub(super) fn root_message(&self) -> String {
+    pub(crate) fn root_message(&self) -> String {
         let mut current: &(dyn StdError + 'static) = &self.0;
         while let Some(next) = current.source() {
             current = next;
@@ -202,6 +203,17 @@ pub enum RequestError {
         phase: NetworkPhase,
         source: SanitizedReqwestError,
     },
+    /// The credential could not be used, so nothing was sent: renewing an
+    /// OAuth login failed, say.
+    Credentials(Box<Error>),
+    /// Linear did not accept an OAuth session's access token (see
+    /// [`RequestError::is_authentication_failure`]). The session renews its
+    /// grant before its next request; this one is not sent again. `login`
+    /// is the command that logs in to the session's workspace again.
+    OAuthRejected {
+        failure: Box<RequestError>,
+        login: String,
+    },
 }
 
 impl fmt::Debug for RequestError {
@@ -246,6 +258,12 @@ impl fmt::Debug for RequestError {
                 .field("phase", phase)
                 .field("source", source)
                 .finish(),
+            Self::Credentials(error) => f.debug_tuple("Credentials").field(error).finish(),
+            Self::OAuthRejected { failure, login } => f
+                .debug_struct("OAuthRejected")
+                .field("failure", failure)
+                .field("login", login)
+                .finish(),
         }
     }
 }
@@ -288,6 +306,8 @@ impl fmt::Display for RequestError {
                 phase.describe(),
                 source.root_message()
             ),
+            Self::Credentials(error) => fmt::Display::fmt(error, f),
+            Self::OAuthRejected { failure, .. } => fmt::Display::fmt(failure, f),
         }
     }
 }
@@ -302,6 +322,8 @@ impl StdError for RequestError {
                 ..
             } => Some(source),
             Self::Network { source, .. } => Some(source),
+            Self::Credentials(error) => error.source(),
+            Self::OAuthRejected { failure, .. } => failure.source(),
             Self::Http {
                 body: HttpBodyShape::Data,
                 ..
@@ -341,7 +363,30 @@ impl RequestError {
             Self::Timeout { .. } | Self::Response(_) => true,
             Self::Network { phase, .. } => !matches!(phase, NetworkPhase::Connect),
             Self::ResponseTooLarge { status, .. } => status.is_success(),
-            Self::RequestBody(_) | Self::GraphQl { .. } | Self::Http { .. } => false,
+            Self::RequestBody(_)
+            | Self::GraphQl { .. }
+            | Self::Http { .. }
+            | Self::Credentials(_)
+            | Self::OAuthRejected { .. } => false,
+        }
+    }
+
+    /// Whether Linear did not accept the credential at all: HTTP 401, or a
+    /// GraphQL `AUTHENTICATION_ERROR`. A permission error (403, `FORBIDDEN`)
+    /// is not one.
+    pub fn is_authentication_failure(&self) -> bool {
+        match self {
+            Self::GraphQl { status, errors, .. } => {
+                *status == StatusCode::UNAUTHORIZED || names_authentication_error(errors)
+            }
+            Self::Http { response, .. } => response.status == StatusCode::UNAUTHORIZED,
+            Self::OAuthRejected { .. } => true,
+            Self::RequestBody(_)
+            | Self::Response(_)
+            | Self::ResponseTooLarge { .. }
+            | Self::Timeout { .. }
+            | Self::Network { .. }
+            | Self::Credentials(_) => false,
         }
     }
 
@@ -353,6 +398,10 @@ impl RequestError {
             Self::ResponseTooLarge { status, .. } => classify_failure(*status, &[]),
             Self::Timeout { .. } | Self::Network { .. } => Failure::Unavailable,
             Self::RequestBody(_) | Self::Response(_) => Failure::General,
+            // A usage error, such as a refused endpoint, has no failure
+            // class; it is never one of these.
+            Self::Credentials(error) => error.failure().unwrap_or(Failure::General),
+            Self::OAuthRejected { failure, .. } => failure.failure(),
         }
     }
 
@@ -374,7 +423,9 @@ impl RequestError {
                 | Self::Response(_)
                 | Self::ResponseTooLarge { .. }
                 | Self::Timeout { .. }
-                | Self::Network { .. } => false,
+                | Self::Network { .. }
+                | Self::Credentials(_)
+                | Self::OAuthRejected { .. } => false,
             }
     }
 
@@ -435,6 +486,12 @@ impl From<RequestError> for Error {
             }
             RequestError::ResponseTooLarge { .. } | RequestError::Timeout { .. } => error(message),
             RequestError::Network { source, .. } => error(message).with_source(source),
+            RequestError::Credentials(error) => *error,
+            // The next request renews the login once; if Linear keeps
+            // refusing, only a new login helps.
+            RequestError::OAuthRejected { failure, login } => Error::from(*failure).with_hint(
+                format!("If this keeps happening, run `{login}` to log in again."),
+            ),
         }
     }
 }

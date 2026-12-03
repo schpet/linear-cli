@@ -58,7 +58,7 @@ jobs:
           echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
           echo "test-password" | gnome-keyring-daemon --unlock --components=secrets
       - name: System keyring round trip
-        run: cargo test --locked --workspace --lib -- --ignored system_keyring_round_trip
+        run: cargo test --locked --workspace -- --ignored system_keyring_round_trip system_keyring_oauth_round_trip
       # Releases generate these notices; this catches a crate without a
       # license file before release time.
       - name: Generate third-party license notices

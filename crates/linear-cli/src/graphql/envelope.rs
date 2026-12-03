@@ -234,13 +234,41 @@ pub fn graphql_failure(errors: &[ResponseGraphQlError]) -> Option<Failure> {
     Failure::fold(errors.iter().map(error_failure))
 }
 
-fn error_failure(error: &ResponseGraphQlError) -> Failure {
-    let code = error
+/// Whether any of `errors` is Linear's `AUTHENTICATION_ERROR`: the
+/// credential itself was not accepted (missing, invalid, expired or
+/// revoked), as opposed to `FORBIDDEN`, a permission the user lacks.
+pub fn names_authentication_error(errors: &[ResponseGraphQlError]) -> bool {
+    errors
+        .iter()
+        .any(|error| error_code(error) == Some("AUTHENTICATION_ERROR"))
+}
+
+/// [`names_authentication_error`] for a raw response body, as the `api`
+/// command receives it. A body that is not a GraphQL envelope names none.
+/// Only `errors` is decoded; `data` is skipped over.
+pub fn body_names_authentication_error(body: &[u8]) -> bool {
+    /// The envelope's `errors`, without its `data`.
+    #[derive(Deserialize)]
+    struct Errors {
+        errors: Option<Vec<ResponseGraphQlError>>,
+    }
+    serde_json::from_slice::<Errors>(body)
+        .ok()
+        .and_then(|envelope| envelope.errors)
+        .is_some_and(|errors| names_authentication_error(&errors))
+}
+
+/// An error's `extensions.code`, such as `AUTHENTICATION_ERROR`.
+fn error_code(error: &ResponseGraphQlError) -> Option<&str> {
+    error
         .extensions
         .as_ref()
         .and_then(|extensions| extensions.get("code"))
-        .and_then(Value::as_str);
-    match code {
+        .and_then(Value::as_str)
+}
+
+fn error_failure(error: &ResponseGraphQlError) -> Failure {
+    match error_code(error) {
         Some("AUTHENTICATION_ERROR" | "FORBIDDEN") => Failure::Auth,
         Some("RATELIMITED") => Failure::Unavailable,
         _ if names_missing_entity(error) => Failure::NotFound,

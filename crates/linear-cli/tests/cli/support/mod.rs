@@ -4,7 +4,19 @@ mod sandbox;
 
 pub use json::{assert_json, nodes};
 pub use mock::{MockLinear, Request};
-pub use sandbox::{API_KEY, Cli, Run, plain_text};
+pub use sandbox::{API_KEY, Cli, Run, Step, plain_text};
+
+/// Held by every test whose `linear` binds the fixed OAuth callback port
+/// 127.0.0.1:47653, or that holds it itself, so they run one at a time.
+static PORT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Takes [`PORT_LOCK`] for the rest of the test. A test that failed while
+/// holding it does not fail the others.
+pub fn port_lock() -> std::sync::MutexGuard<'static, ()> {
+    PORT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// A structurally valid PNG `width` by `height` pixels (its pixel data is
 /// not decodable; only the terminal decodes it).

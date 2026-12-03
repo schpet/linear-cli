@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::config::{ConfigOptions, ConfigSecret, OptionSource};
 
+use super::credential::{CredentialKind, OAuthGrant, StoredCredential};
 use super::format::CredentialStore;
 
 #[derive(Clone)]
@@ -62,17 +63,25 @@ pub enum CredentialSelection<'a> {
         /// environment or a config file, whose workspace is not known locally.
         workspace: Option<&'a str>,
     },
+    /// The chosen workspace's stored credential is an OAuth grant.
+    OAuth {
+        grant: &'a OAuthGrant,
+        workspace: &'a str,
+    },
     NoKey,
     /// `--workspace` was passed while `LINEAR_API_KEY` is set (from `source`).
     EnvWorkspaceConflict {
         source: OptionSource,
     },
-    /// The chosen workspace has no usable key: it is not stored, or its
-    /// keyring entry is missing or unreadable.
+    /// The chosen workspace has no usable key: it is not stored (`stored`
+    /// is `None`), or its keyring entry, for the kind of credential the
+    /// file lists, is missing or unreadable; `keyring_failed` when the
+    /// keyring could not be read at all.
     Unavailable {
         workspace: &'a str,
         choice: WorkspaceChoice,
-        stored: bool,
+        stored: Option<CredentialKind>,
+        keyring_failed: bool,
     },
 }
 impl fmt::Debug for CredentialSelection<'_> {
@@ -81,6 +90,11 @@ impl fmt::Debug for CredentialSelection<'_> {
             Self::Selected { workspace, .. } => f
                 .debug_struct("Selected")
                 .field("secret", &"<redacted>")
+                .field("workspace", workspace)
+                .finish(),
+            Self::OAuth { workspace, .. } => f
+                .debug_struct("OAuth")
+                .field("grant", &"<redacted>")
                 .field("workspace", workspace)
                 .finish(),
             Self::NoKey => f.write_str("NoKey"),
@@ -92,11 +106,13 @@ impl fmt::Debug for CredentialSelection<'_> {
                 workspace,
                 choice,
                 stored,
+                keyring_failed,
             } => f
                 .debug_struct("Unavailable")
                 .field("workspace", workspace)
                 .field("choice", choice)
                 .field("stored", stored)
+                .field("keyring_failed", keyring_failed)
                 .finish(),
         }
     }
@@ -152,18 +168,19 @@ pub fn resolve<'a>(
     let Some((workspace, choice)) = chosen else {
         return CredentialSelection::NoKey;
     };
-    match store
-        .key(workspace)
-        .filter(|secret| !secret.expose().is_empty())
-    {
-        Some(secret) => CredentialSelection::Selected {
-            secret,
-            workspace: Some(workspace),
-        },
-        None => CredentialSelection::Unavailable {
+    match store.credential(workspace) {
+        Some(StoredCredential::ApiKey(secret)) if !secret.expose().is_empty() => {
+            CredentialSelection::Selected {
+                secret,
+                workspace: Some(workspace),
+            }
+        }
+        Some(StoredCredential::OAuth(grant)) => CredentialSelection::OAuth { grant, workspace },
+        Some(StoredCredential::ApiKey(_)) | None => CredentialSelection::Unavailable {
             workspace,
             choice,
-            stored: store.workspaces().iter().any(|name| name == workspace),
+            stored: store.kind(workspace),
+            keyring_failed: store.lookup_failed(workspace),
         },
     }
 }

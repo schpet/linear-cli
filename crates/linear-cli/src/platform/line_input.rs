@@ -3,6 +3,8 @@
 //! style of the other prompts. Control keys it does not know are ignored
 //! rather than typed as letters.
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use console::Style;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -13,6 +15,8 @@ use crate::error::{Error, Result};
 
 /// Width assumed when the terminal reports none.
 const FALLBACK_COLUMNS: usize = 80;
+/// How often a cancellable prompt checks its flag while no key is pressed.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
 
 pub struct LinePrompt<'a> {
     pub message: &'a str,
@@ -37,11 +41,69 @@ pub struct LinePrompt<'a> {
 /// Asks `prompt` on the terminal: the raw input submitted, or `None` when
 /// it was cancelled (Esc, Ctrl-C, or Ctrl-D on an empty line).
 pub fn ask(prompt: &LinePrompt<'_>) -> Result<Option<String>> {
-    run(prompt)
-        .map_err(|error| Error::new(format!("The prompt failed: {error}")).with_source(error))
+    match run(prompt, None).map_err(prompt_failed)? {
+        Answer::Submitted(input) => Ok(Some(input)),
+        Answer::Dismissed | Answer::Interrupted => Ok(None),
+        Answer::Cancelled => Err(Error::new(
+            "The prompt reported a cancellation it was given no flag for",
+        )),
+    }
 }
 
-fn run(prompt: &LinePrompt<'_>) -> io::Result<Option<String>> {
+/// How a cancellable prompt ended.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Answer {
+    /// The raw input submitted.
+    Submitted(String),
+    /// The user left the prompt: Esc, or Ctrl-D on an empty line.
+    Dismissed,
+    /// The user pressed Ctrl-C, which a raw-mode prompt reads as a key
+    /// instead of an interrupt.
+    Interrupted,
+    /// `cancel` was set from elsewhere. The prompt's line is cleared.
+    Cancelled,
+}
+
+/// Asks `prompt` like [`ask`], and also ends it as soon as another thread
+/// sets `cancel`, which is checked every 100 ms. The terminal is restored
+/// before this returns, however the prompt ended.
+pub fn ask_cancellable(prompt: &LinePrompt<'_>, cancel: &AtomicBool) -> Result<Answer> {
+    run(prompt, Some(cancel)).map_err(prompt_failed)
+}
+
+fn prompt_failed(error: io::Error) -> Error {
+    Error::new(format!("The prompt failed: {error}")).with_source(error)
+}
+
+/// The next terminal event, or the cancellation.
+#[derive(Debug)]
+enum Wait {
+    Event(Event),
+    Cancelled,
+}
+
+/// Waits for the next event: with no flag, simply the next one `read`
+/// gives; with one, polling for at most [`CANCEL_POLL`] at a time and
+/// checking the flag in between, so it never blocks in `read`.
+fn next_event(
+    cancel: Option<&AtomicBool>,
+    poll: &mut dyn FnMut(Duration) -> io::Result<bool>,
+    read: &mut dyn FnMut() -> io::Result<Event>,
+) -> io::Result<Wait> {
+    let Some(cancel) = cancel else {
+        return read().map(Wait::Event);
+    };
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(Wait::Cancelled);
+        }
+        if poll(CANCEL_POLL)? {
+            return read().map(Wait::Event);
+        }
+    }
+}
+
+fn run(prompt: &LinePrompt<'_>, cancel: Option<&AtomicBool>) -> io::Result<Answer> {
     let _raw = RawMode::enable()?;
     let mut screen = Screen {
         out: io::stderr(),
@@ -59,7 +121,14 @@ fn run(prompt: &LinePrompt<'_>) -> io::Result<Option<String>> {
     }
     loop {
         screen.draw(&prompt.frame(&buffer, error.as_deref()))?;
-        let command = match event::read()? {
+        let event = match next_event(cancel, &mut event::poll, &mut event::read)? {
+            Wait::Event(event) => event,
+            Wait::Cancelled => {
+                screen.clear()?;
+                return Ok(Answer::Cancelled);
+            }
+        };
+        let command = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => command(key),
             Event::Paste(text) => {
                 for ch in pasted(&text) {
@@ -77,14 +146,18 @@ fn run(prompt: &LinePrompt<'_>) -> io::Result<Option<String>> {
             Command::DeleteOrCancel if !buffer.is_empty() => buffer.apply(Edit::Delete),
             Command::Cancel | Command::DeleteOrCancel => {
                 screen.finish(&prompt.done(None))?;
-                return Ok(None);
+                return Ok(Answer::Dismissed);
+            }
+            Command::Interrupt => {
+                screen.finish(&prompt.done(None))?;
+                return Ok(Answer::Interrupted);
             }
             Command::Submit => {
                 let input = buffer.text();
                 match (prompt.check)(&input) {
                     Ok(()) => {
                         screen.finish(&prompt.done(Some(&input)))?;
-                        return Ok(Some(input));
+                        return Ok(Answer::Submitted(input));
                     }
                     Err(reason) => error = Some(reason),
                 }
@@ -267,6 +340,12 @@ impl Screen {
         self.out.flush()
     }
 
+    /// Erases the prompt, leaving the cursor where it started.
+    fn clear(&mut self) -> io::Result<()> {
+        self.rewind()?;
+        self.out.flush()
+    }
+
     fn finish(&mut self, line: &str) -> io::Result<()> {
         self.rewind()?;
         self.out.write_all(line.as_bytes())?;
@@ -303,6 +382,8 @@ enum Command {
     Edit(Edit),
     Submit,
     Cancel,
+    /// Ctrl-C.
+    Interrupt,
     /// Ctrl-D: deletes forward, or cancels on an empty line.
     DeleteOrCancel,
     Ignore,
@@ -331,7 +412,8 @@ fn command(key: KeyEvent) -> Command {
     let edit = match key.code {
         KeyCode::Enter => return Command::Submit,
         KeyCode::Esc => return Command::Cancel,
-        KeyCode::Char('c' | 'g') if control => return Command::Cancel,
+        KeyCode::Char('c') if control => return Command::Interrupt,
+        KeyCode::Char('g') if control => return Command::Cancel,
         KeyCode::Char('d') if control => return Command::DeleteOrCancel,
         KeyCode::Char('j' | 'm') if control => return Command::Submit,
         KeyCode::Char('a') if control => Edit::Start,
@@ -477,6 +559,70 @@ mod tests {
         command(KeyEvent::new(code, modifiers))
     }
 
+    fn key_event() -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn without_a_flag_the_prompt_reads_without_polling() {
+        let mut polls = 0;
+        let wait = next_event(
+            None,
+            &mut |_| {
+                polls += 1;
+                Ok(false)
+            },
+            &mut || Ok(key_event()),
+        )
+        .expect("event");
+        assert!(matches!(wait, Wait::Event(event) if event == key_event()));
+        assert_eq!(polls, 0);
+    }
+
+    #[test]
+    fn a_set_flag_cancels_between_polls_without_reading() {
+        let cancel = AtomicBool::new(false);
+        let mut polls = 0;
+        let mut reads = 0;
+        let wait = next_event(
+            Some(&cancel),
+            &mut |timeout| {
+                assert_eq!(timeout, CANCEL_POLL);
+                polls += 1;
+                if polls == 3 {
+                    // Another thread sets the flag while nothing is typed.
+                    cancel.store(true, Ordering::Release);
+                }
+                Ok(false)
+            },
+            &mut || {
+                reads += 1;
+                Ok(key_event())
+            },
+        )
+        .expect("wait");
+        assert!(matches!(wait, Wait::Cancelled));
+        assert_eq!((polls, reads), (3, 0));
+        // Already set: no poll at all.
+        let wait =
+            next_event(Some(&cancel), &mut |_| Ok(true), &mut || Ok(key_event())).expect("wait");
+        assert!(matches!(wait, Wait::Cancelled));
+    }
+
+    #[test]
+    fn a_ready_event_is_read_while_the_flag_is_clear() {
+        let cancel = AtomicBool::new(false);
+        let wait =
+            next_event(Some(&cancel), &mut |_| Ok(true), &mut || Ok(key_event())).expect("event");
+        assert!(matches!(wait, Wait::Event(event) if event == key_event()));
+        let failed = next_event(
+            Some(&cancel),
+            &mut |_| Err(io::Error::other("poll failed")),
+            &mut || Ok(key_event()),
+        );
+        assert!(failed.is_err());
+    }
+
     #[test]
     fn errors_under_the_input_read_as_sentences() {
         let prompt = LinePrompt {
@@ -521,7 +667,8 @@ mod tests {
             key(KeyCode::Char('A'), KeyModifiers::SHIFT),
             Command::Edit(Edit::Insert('A'))
         );
-        assert_eq!(key(KeyCode::Char('c'), ctrl), Command::Cancel);
+        assert_eq!(key(KeyCode::Char('c'), ctrl), Command::Interrupt);
+        assert_eq!(key(KeyCode::Char('g'), ctrl), Command::Cancel);
         assert_eq!(key(KeyCode::Esc, KeyModifiers::NONE), Command::Cancel);
         assert_eq!(key(KeyCode::Char('d'), ctrl), Command::DeleteOrCancel);
         assert_eq!(key(KeyCode::Enter, KeyModifiers::NONE), Command::Submit);

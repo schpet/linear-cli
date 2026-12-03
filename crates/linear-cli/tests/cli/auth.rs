@@ -27,7 +27,7 @@ fn missing_key_fails_with_guidance() {
     Cli::new()
         .run(&["auth", "token"])
         .auth_failure()
-        .stderr_has("No API key configured")
+        .stderr_has("No credentials configured")
         .stderr_has("linear auth login");
 }
 
@@ -97,7 +97,7 @@ fn whoami_reports_api_errors() {
         .stderr_has("Authentication required");
 }
 
-fn login_viewer() -> serde_json::Value {
+pub fn login_viewer() -> serde_json::Value {
     json!({
         "viewer": {
             "name": "Alice Example", "email": "alice@example.com",
@@ -201,6 +201,8 @@ fn login_asks_for_a_key_while_an_api_key_is_configured() {
     cli.run_tty(
         &["auth", "login"],
         &[
+            // API key is the first choice and the default.
+            ("How do you want to log in?", "\r"),
             ("API key:", "key-gamma\r"),
             ("Migrate all credentials to the system keyring", "n\r"),
         ],
@@ -229,6 +231,127 @@ fn login_with_an_explicit_key_ignores_the_configured_key() {
         api.request("GetViewerAccount").header("authorization"),
         Some("lin_new")
     );
+}
+
+#[test]
+fn login_help_says_what_plaintext_does_to_a_keyring_store() {
+    let run = Cli::new().run(&["auth", "login", "--help"]);
+    run.success()
+        .stdout_has("this moves the whole credentials file to plaintext")
+        .stdout_has("the other workspaces' API keys are copied out of the keyring into the file")
+        .stdout_has("refused")
+        .stdout_has("while another workspace's OAuth login is in the keyring");
+}
+
+/// With --workspace the plaintext conversion is known to be impossible
+/// before the key is read: no prompt, no request.
+/// A workspace named like a key of the plaintext layout cannot be stored
+/// in it: refused before the key is checked with Linear.
+#[test]
+fn a_plaintext_key_login_to_a_reserved_workspace_name_fails_first() {
+    let keyring = "default = \"beta\"\nworkspaces = [\"beta\"]\n";
+    let plaintext = "beta = \"lin_beta\"\n";
+    for (file, flags, hint) in [
+        (keyring, &["--plaintext"][..], "Log in without --plaintext"),
+        (plaintext, &[][..], "linear auth migrate"),
+    ] {
+        let api = MockLinear::start();
+        let cli = Cli::new().endpoint(&api).credentials(file);
+        let mut args = vec![
+            "--workspace",
+            "workspaces",
+            "auth",
+            "login",
+            "--key",
+            "lin_new",
+        ];
+        args.extend_from_slice(flags);
+        cli.run(&args)
+            .usage_error()
+            .stderr_has(
+                "A workspace named \"workspaces\" cannot be stored in a plaintext credentials file",
+            )
+            .stderr_has(hint);
+        assert!(api.requests().is_empty());
+        assert_eq!(cli.read(CREDENTIALS), file);
+    }
+}
+
+#[test]
+fn a_plaintext_key_login_that_would_expose_another_oauth_login_fails_first() {
+    let api = MockLinear::start();
+    let keyring = "default = \"beta\"\nworkspaces = [\"beta\"]\noauth = [\"beta\"]\n";
+    let cli = Cli::new().endpoint(&api).credentials(keyring);
+    cli.run(&[
+        "--workspace",
+        "alpha",
+        "auth",
+        "login",
+        "--key",
+        "lin_new",
+        "--plaintext",
+    ])
+    .usage_error()
+    .stderr_has("Would write the OAuth login for \"beta\" to a plaintext file");
+    assert!(api.requests().is_empty());
+    assert_eq!(cli.read(CREDENTIALS), keyring);
+}
+
+/// With two OAuth logins in the keyring, a plaintext login copies one out
+/// whichever workspace the key belongs to: refused before the key is sent
+/// anywhere (nothing listens at this endpoint).
+#[test]
+fn a_plaintext_key_login_that_must_expose_an_oauth_login_fails_without_a_request() {
+    let keyring =
+        "default = \"alpha\"\nworkspaces = [\"alpha\", \"beta\"]\noauth = [\"alpha\", \"beta\"]\n";
+    let cli = Cli::new()
+        .env("LINEAR_GRAPHQL_ENDPOINT", "http://127.0.0.1:1/graphql")
+        .credentials(keyring);
+    cli.run(&["auth", "login", "--key", "lin_new", "--plaintext"])
+        .usage_error()
+        .stderr_has("Would write another workspace's OAuth login to a plaintext file")
+        .stderr_has(
+            "Log out of all but one of \"alpha\", \"beta\" first, or log in without --plaintext.",
+        );
+    assert_eq!(cli.read(CREDENTIALS), keyring);
+}
+
+#[test]
+fn login_refuses_a_key_for_another_workspace_than_the_flag_names() {
+    let api = MockLinear::start();
+    api.on("GetViewerAccount", login_viewer());
+    let cli = Cli::new().endpoint(&api).credentials(INLINE);
+    cli.run(&["--workspace", "beta", "auth", "login", "--key", "lin_new"])
+        .auth_failure()
+        .stderr_has("This API key belongs to acme, not beta")
+        .stderr_has("Create a key in beta, or drop --workspace");
+    assert_eq!(cli.read(CREDENTIALS), INLINE);
+    assert!(
+        api.requests()
+            .iter()
+            .all(|request| request.path != "/oauth/revoke")
+    );
+}
+
+/// A workspace from project config or the environment picks the login other
+/// commands use; it does not restrict which workspace a login stores.
+#[test]
+fn login_stores_a_key_for_another_workspace_than_the_configured_one() {
+    for cli in [
+        Cli::new().file("cwd/.linear.toml", "workspace = \"beta\"\n"),
+        Cli::new().env("LINEAR_WORKSPACE", "beta"),
+    ] {
+        let api = MockLinear::start();
+        api.on("GetViewerAccount", login_viewer());
+        let cli = cli.endpoint(&api).credentials(INLINE);
+        cli.run(&["auth", "login", "--key", "lin_new"])
+            .success()
+            .stdout_has("Updated credentials for workspace: Acme (acme)");
+        assert_eq!(
+            cli.read(CREDENTIALS),
+            "default = \"beta\"\nacme = \"lin_new\"\nbeta = \"key-beta\"\n"
+        );
+    }
 }
 
 /// Without `secret-tool` there is nowhere to store a key, however it is
@@ -684,4 +807,102 @@ fn urls_are_checked_against_the_workspace_of_the_credential_in_use() {
         .run(&["initiative", "view", url])
         .failure()
         .stderr_has("That URL is for the \"acme\" workspace, but this is the \"other\" workspace.");
+}
+
+/// `acme`'s API key, and `beta`'s OAuth login as a plaintext table.
+const INLINE_OAUTH: &str = "default = \"beta\"\nacme = \"key-acme\"\n\n[beta]\n\
+     client_id = \"client-1\"\nlogin_id = \"0123456789abcdef0123456789abcdef\"\naccess_token = \"lin_oauth_b\"\n\
+     refresh_token = \"lin_oauth_b-refresh\"\nexpires_at = \"2030-01-01T00:00:00Z\"\n\
+     scope = [\"read\", \"write\"]\n";
+
+#[test]
+fn an_api_key_login_replaces_a_plaintext_oauth_login() {
+    let api = MockLinear::start();
+    let mut beta = login_viewer();
+    beta["viewer"]["organization"]["urlKey"] = json!("beta");
+    api.on("GetViewerAccount", beta);
+    // The replaced login is revoked at Linear: both of its tokens.
+    for _ in 0..2 {
+        api.on_http("POST", "/oauth/revoke", 200, b"{}");
+    }
+    let cli = Cli::new().endpoint(&api).credentials(INLINE_OAUTH);
+    let run = cli.run(&["auth", "login", "--key", "key-beta"]);
+    run.success()
+        .stdout_has("Updated credentials for workspace: Acme (beta)");
+    assert!(!run.stderr.contains("Warning"), "{run}");
+    assert_eq!(cli.read(CREDENTIALS), INLINE);
+    let revoked: Vec<Vec<u8>> = api
+        .requests()
+        .into_iter()
+        .filter(|request| request.path == "/oauth/revoke")
+        .map(|request| request.body)
+        .collect();
+    assert_eq!(
+        revoked,
+        [
+            b"token=lin_oauth_b&token_type_hint=access_token".to_vec(),
+            b"token=lin_oauth_b-refresh&token_type_hint=refresh_token".to_vec()
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unreadable_oauth_login_is_a_warning_naming_the_workspace() {
+    let cli = secret_tool(
+        Cli::new().credentials("default = \"acme\"\nworkspaces = [\"acme\"]\noauth = [\"acme\"]\n"),
+        "exit 0",
+    );
+    cli.run(&["auth", "token"])
+        .auth_failure()
+        .stderr_has(
+            "Warning: The stored OAuth login for workspace \"acme\" is unreadable. \
+             Run `linear auth login` to log in again.",
+        )
+        .stderr_has("No usable login for workspace \"acme\"");
+    assert_eq!(
+        cli.calls("secret-tool"),
+        [vec![
+            "lookup",
+            "service",
+            "linear-cli-oauth",
+            "account",
+            "acme"
+        ]]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_plaintext_login_never_copies_an_oauth_login_out_of_the_keyring() {
+    let api = MockLinear::start();
+    api.on("GetViewerAccount", login_viewer());
+    let keyring = "default = \"acme\"\nworkspaces = [\"acme\", \"beta\"]\noauth = [\"beta\"]\n";
+    let cli = secret_tool(Cli::new().endpoint(&api).credentials(keyring), "exit 0");
+    cli.run(&["auth", "login", "--key", "lin_new", "--plaintext"])
+        .usage_error()
+        .stderr_has("Would write the OAuth login for \"beta\" to a plaintext file")
+        .stderr_has("Log out of \"beta\" first, or log in without --plaintext.");
+    assert_eq!(cli.read(CREDENTIALS), keyring);
+    assert!(
+        cli.calls("secret-tool")
+            .iter()
+            .all(|call| call.first().map(String::as_str) != Some("store")),
+        "{:?}",
+        cli.calls("secret-tool")
+    );
+}
+
+#[test]
+fn credential_changes_leave_a_lock_file_beside_the_credentials() {
+    let api = MockLinear::start();
+    api.on("GetViewerAccount", login_viewer());
+    let cli = Cli::new().endpoint(&api);
+    cli.run(&["auth", "login", "--key", "lin_new", "--plaintext"])
+        .success();
+    assert_eq!(
+        cli.read(CREDENTIALS),
+        "default = \"acme\"\nacme = \"lin_new\"\n"
+    );
+    assert!(cli.path(&format!("{CREDENTIALS}.lock")).is_file());
 }

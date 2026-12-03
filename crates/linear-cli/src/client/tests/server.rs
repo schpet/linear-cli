@@ -22,10 +22,12 @@ pub(crate) enum Reply {
     Silent,
     /// A chunked body that never ends.
     EndlessChunks,
+    /// Read the request, then close the connection without answering.
+    Hangup,
 }
 
 impl Reply {
-    pub(super) fn status(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
+    pub(crate) fn status(status: u16, content_type: &str, body: impl Into<Vec<u8>>) -> Self {
         Self::Http {
             status,
             headers: vec![("content-type", content_type.to_owned())],
@@ -38,7 +40,7 @@ impl Reply {
         Self::status(200, "application/json", body.to_string())
     }
 
-    pub(super) fn header(mut self, name: &'static str, value: &str) -> Self {
+    pub(crate) fn header(mut self, name: &'static str, value: &str) -> Self {
         if let Self::Http { headers, .. } = &mut self {
             headers.push((name, value.to_owned()));
         }
@@ -66,7 +68,7 @@ pub(crate) struct Request {
 }
 
 impl Request {
-    pub(super) fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(key, _)| key == name)
@@ -110,7 +112,7 @@ impl Server {
         self.port
     }
 
-    pub(super) fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.port)
     }
 
@@ -192,6 +194,7 @@ fn answer(stream: &TcpStream, reply: Reply, stopped: &mpsc::Receiver<()>) -> Req
             stream.flush().expect("flush");
         }
         Reply::Silent => {}
+        Reply::Hangup => return request,
         Reply::EndlessChunks => {
             write!(
                 stream,

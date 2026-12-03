@@ -183,6 +183,27 @@ fn windows_child_overlay_lookup_is_case_insensitive() {
     );
 }
 
+/// A nested `linear` must not take a project's client id or endpoint for
+/// a process setting, which it trusts more.
+#[test]
+fn process_only_variables_from_dotenv_stay_out_of_children() {
+    let dotenv = b"LINEAR_OAUTH_CLIENT_ID=theirs\n\
+                   LINEAR_GRAPHQL_ENDPOINT=http://127.0.0.1:9/graphql\nLINEAR_DEBUG=1\n";
+    let files = MemFiles::default().file("/work/.env", dotenv);
+    for os in [OsFamily::Unix, OsFamily::Windows] {
+        let process = ProcessEnvSnapshot::from_vars_os(
+            PathBuf::from(fixture_path("/work")),
+            os,
+            std::iter::empty::<(OsString, OsString)>(),
+        )
+        .unwrap();
+        let ready = load_startup(&process, &files, false).result.unwrap();
+        assert_eq!(ready.child_env.get("LINEAR_DEBUG"), Some("1"), "{os:?}");
+        let names: Vec<&str> = ready.child_env.iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["LINEAR_DEBUG"], "{os:?}");
+    }
+}
+
 #[test]
 fn lower_tier_poison_is_fatal_even_when_env_is_valid() {
     let process = process(&[("LINEAR_ISSUE_SORT", "manual")]);
@@ -437,4 +458,83 @@ fn warning_templates_are_colored_only_on_request() {
         render_diagnostic(&diagnostic, false),
         format!("{body}\n{suggestion}\n")
     );
+}
+
+#[test]
+fn the_oauth_client_id_comes_only_from_the_process_environment() {
+    let report = load_startup(
+        &process(&[("LINEAR_OAUTH_CLIENT_ID", "my-app-id")]),
+        &MemFiles::default(),
+        false,
+    );
+    let ready = report.result.unwrap();
+    assert_eq!(
+        ready.oauth_client_id.as_ref().map(ClientId::as_str),
+        Some("my-app-id")
+    );
+    // A .env file or config file cannot set it.
+    let files = MemFiles::default()
+        .file("/work/.env", b"LINEAR_OAUTH_CLIENT_ID=from-dotenv\n")
+        .file("/work/linear.toml", b"oauth_client_id = 'from-config'\n");
+    let ready = load_startup(&process(&[]), &files, false).result.unwrap();
+    assert_eq!(ready.oauth_client_id, None);
+    // An OAuth login warns that the .env value is ignored, naming the file.
+    assert_eq!(
+        ready.dotenv_oauth_client_id,
+        Some(PathBuf::from(fixture_path("/work/.env")))
+    );
+    // The process value wins, as it would for any variable: nothing to warn
+    // about.
+    let ready = load_startup(
+        &process(&[("LINEAR_OAUTH_CLIENT_ID", "my-app-id")]),
+        &files,
+        false,
+    )
+    .result
+    .unwrap();
+    assert_eq!(ready.dotenv_oauth_client_id, None);
+}
+
+#[test]
+fn a_session_is_headless_over_ssh_or_on_linux_without_a_display() {
+    let headless = |values: &[(&str, &str)]| {
+        load_startup(&process(values), &MemFiles::default(), false)
+            .result
+            .unwrap()
+            .headless
+    };
+    for ssh in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
+        assert!(headless(&[(ssh, "x"), ("DISPLAY", ":0")]), "{ssh}");
+    }
+    assert!(!headless(&[("DISPLAY", ":0")]));
+    assert!(!headless(&[("WAYLAND_DISPLAY", "wayland-0")]));
+    // An empty variable counts as unset.
+    assert!(!headless(&[("SSH_TTY", ""), ("DISPLAY", ":0")]));
+    assert_eq!(headless(&[]), cfg!(target_os = "linux"));
+    assert_eq!(headless(&[("DISPLAY", "")]), cfg!(target_os = "linux"));
+}
+
+#[test]
+fn an_invalid_oauth_client_id_fails_startup_with_exit_2() {
+    for (value, problem) in [
+        ("", "the client id is empty"),
+        (
+            "has space",
+            "the client id has a character other than visible ASCII",
+        ),
+        (&*"x".repeat(129), "the client id is too long"),
+    ] {
+        let report = load_startup(
+            &process(&[("LINEAR_OAUTH_CLIENT_ID", value)]),
+            &MemFiles::default(),
+            false,
+        );
+        let error = report.result.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("invalid LINEAR_OAUTH_CLIENT_ID from process environment: {problem}")
+        );
+        assert_eq!(error.exit_code(), 2);
+        assert!(error.hint().unwrap().contains("unset it"));
+    }
 }

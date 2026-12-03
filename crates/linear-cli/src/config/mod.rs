@@ -9,8 +9,10 @@ mod source;
 mod startup;
 mod templates;
 
-pub use network::NetworkEnv;
-pub use options::{AssignSelf, ConfigOptions, ConfigSecret, IssueSort, OptionSource};
+pub use options::{
+    AssignSelf, ConfigOptions, ConfigSecret, EndpointSource, IssueSort, OptionSource,
+    ResolvedEndpoint,
+};
 pub use parse::{ConfigTier, parse_config_tier};
 pub use runtime::ProcessEnvSnapshot;
 pub(crate) use source::absent;

@@ -10,17 +10,18 @@ pub fn run(ctx: &Ctx) -> Result<()> {
 }
 
 fn migrate(ctx: &Ctx) -> Result<()> {
-    let mut credentials = super::credentials(ctx)?;
-    if credentials.format() != CredentialFormat::Inline {
+    let credentials = super::credentials(ctx)?;
+    let store = ctx.credentials()?;
+    if store.format() != CredentialFormat::Inline {
         return ctx.print("Credentials are already using the system keyring.\n");
     }
-    let keyring = ctx.credentials()?.keyring();
+    let keyring = store.keyring();
     if !keyring.available() {
         return Err(no_keyring(keyring));
     }
     let migrated = {
         let _spinner = ctx.spinner(true, "");
-        credentials.migrate(keyring)?
+        credentials.migrate()?
     };
     let mut output = format!(
         "Migrated {} workspace(s) to system keyring:\n",

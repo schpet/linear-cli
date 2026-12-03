@@ -587,12 +587,12 @@ GRAPHQL
 linear api '{ issues(first: 5) { nodes { identifier title } } }' | jq '.data.issues.nodes[].title'
 ```
 
-For full control over the HTTP request, `linear auth token` prints the token:
+For full control over the HTTP request, `linear auth token --header` prints the `Authorization` header line for the login in use (an API key, or `Bearer` and an OAuth access token):
 
 ```bash no-check
-curl -s -X POST https://api.linear.app/graphql \
+linear auth token --header | curl -s -X POST https://api.linear.app/graphql \
+  -H @- \
   -H "Content-Type: application/json" \
-  -H "Authorization: $(linear auth token)" \
   -d '{"query": "{ viewer { id } }"}'
 ```
 {% endblock %}'''

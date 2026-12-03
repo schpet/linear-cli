@@ -50,10 +50,10 @@ Exit status:
   1    Any other failure, including GraphQL errors such as an invalid query
   2    Usage error: bad flags or values, rejected before anything is sent
   3    Not found: an issue, team, or other entity the command looked up
-  4    Authentication: no usable API key, or Linear rejected it
-  5    Unavailable: Linear could not be reached, timed out, rate limited
-       the request, or failed with a server error. A create or update may
-       still have taken effect
+  4    Authentication: no usable login, or Linear rejected it or its renewal
+  5    Unavailable: Linear could not be reached (also to renew an OAuth
+       login), timed out, rate limited the request, or failed with a
+       server error. A create or update may still have taken effect
   130  Cancelled at a prompt or in the editor
 
 A bulk command that fails for several reasons exits with the first of 4, 5,
@@ -70,6 +70,8 @@ Environment:
   LINEAR_TEAM_ID            Default team key
   LINEAR_DEBUG=1            Show the details and causes of errors
   LINEAR_IGNORE_ENV_FILE=1  Do not load .env files
+  LINEAR_OAUTH_CLIENT_ID    Client id of your own OAuth app for new OAuth logins
+                            (process environment only, not .env)
 
 Scalar .linear.toml settings can also be set with LINEAR_* variables; run
 `linear config` to write one for the current repository. Template preferences

@@ -3,7 +3,8 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,10 @@ pub struct Cli {
     root: PathBuf,
     env: BTreeMap<String, String>,
     stdin: Option<Vec<u8>>,
+    /// How long the pipe stays open and empty before `stdin` is written.
+    stdin_delay: Duration,
+    /// Whether `linear`'s stdout is a pipe nobody reads, closed at once.
+    stdout_closed: bool,
     cwd: String,
 }
 
@@ -59,6 +64,8 @@ impl Cli {
             root,
             env,
             stdin: None,
+            stdin_delay: Duration::ZERO,
+            stdout_closed: false,
             cwd: "cwd".to_owned(),
         }
     }
@@ -124,6 +131,24 @@ impl Cli {
         self
     }
 
+    /// Lets this sandbox use the real system keyring, for the ignored tests
+    /// that CI runs against an unlocked Secret Service: the real
+    /// `secret-tool` is linked into `bin/` (the rest of `PATH` stays
+    /// sandboxed), and the session bus address is passed through. Panics
+    /// when either is missing.
+    #[cfg(target_os = "linux")]
+    pub fn system_keyring(self) -> Self {
+        let tool = std::env::var_os("PATH")
+            .iter()
+            .flat_map(std::env::split_paths)
+            .map(|dir| dir.join("secret-tool"))
+            .find(|path| path.is_file())
+            .expect("secret-tool on PATH");
+        std::os::unix::fs::symlink(&tool, self.path("bin/secret-tool")).expect("link secret-tool");
+        let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").expect("DBUS_SESSION_BUS_ADDRESS");
+        self.env("DBUS_SESSION_BUS_ADDRESS", &bus)
+    }
+
     /// Run from `rel` under the sandbox root instead of `cwd/`.
     pub fn cwd(mut self, rel: &str) -> Self {
         std::fs::create_dir_all(self.path(rel)).expect("create working directory");
@@ -133,6 +158,23 @@ impl Cli {
 
     pub fn stdin(mut self, bytes: &[u8]) -> Self {
         self.stdin = Some(bytes.to_vec());
+        self
+    }
+
+    /// Pipes `bytes` to stdin only after `delay`, keeping the pipe open and
+    /// empty until then, as a slow key producer or an idle SSH session does.
+    pub fn stdin_after(mut self, delay: Duration, bytes: &[u8]) -> Self {
+        self.stdin = Some(bytes.to_vec());
+        self.stdin_delay = delay;
+        self
+    }
+
+    /// Runs `linear` with its stdout a pipe whose reader is already gone,
+    /// as under `linear … | true`: every write to it fails. The run's
+    /// `stdout` is empty.
+    #[cfg(target_os = "linux")]
+    pub fn stdout_closed(mut self) -> Self {
+        self.stdout_closed = true;
         self
     }
 
@@ -158,6 +200,13 @@ impl Cli {
     }
 
     pub fn run(&self, args: &[&str]) -> Run {
+        self.run_with(args, |_| {})
+    }
+
+    /// Like `run`, with `during` running on its own thread while `linear`
+    /// does, for tests that act on what it prints: `during` reads its stderr
+    /// so far through the `Output` it is given.
+    pub fn run_with(&self, args: &[&str], during: impl FnOnce(&Output) + Send) -> Run {
         let mut child = Command::new(env!("CARGO_BIN_EXE_linear"))
             .args(args)
             .env_clear()
@@ -172,42 +221,81 @@ impl Cli {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn linear");
+        let delay = self.stdin_delay;
         let stdin = self.stdin.clone().map(|bytes| {
             let mut pipe = child.stdin.take().expect("stdin pipe");
             // The CLI may exit without reading all of stdin.
             thread::spawn(move || {
+                thread::sleep(delay);
                 let _ = pipe.write_all(&bytes);
             })
         });
-        let drain = |mut pipe: Box<dyn Read + Send>| {
+        let drain = |mut pipe: Box<dyn Read + Send>, sink: Arc<Mutex<Vec<u8>>>| {
             thread::spawn(move || {
-                let mut bytes = Vec::new();
-                pipe.read_to_end(&mut bytes).expect("read child output");
-                String::from_utf8(bytes).expect("child output is UTF-8")
+                let mut buffer = [0; 4096];
+                loop {
+                    match pipe.read(&mut buffer).expect("read child output") {
+                        0 => break,
+                        read => sink
+                            .lock()
+                            .expect("output lock")
+                            .extend_from_slice(&buffer[..read]),
+                    }
+                }
             })
         };
-        let stdout = drain(Box::new(child.stdout.take().expect("stdout pipe")));
-        let stderr = drain(Box::new(child.stderr.take().expect("stderr pipe")));
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().expect("wait for linear") {
-                break status;
-            }
-            if started.elapsed() > TIMEOUT {
-                child.kill().expect("kill hung linear");
-                child.wait().expect("reap hung linear");
-                panic!("linear {args:?} did not exit within {TIMEOUT:?}");
-            }
-            thread::sleep(Duration::from_millis(5));
+        let output = Output {
+            stderr: Arc::default(),
+            exited: Arc::default(),
         };
+        let stdout_bytes = Arc::new(Mutex::new(Vec::new()));
+        let stdout_pipe = child.stdout.take().expect("stdout pipe");
+        let stdout = if self.stdout_closed {
+            drop(stdout_pipe);
+            None
+        } else {
+            Some(drain(Box::new(stdout_pipe), Arc::clone(&stdout_bytes)))
+        };
+        let stderr = drain(
+            Box::new(child.stderr.take().expect("stderr pipe")),
+            Arc::clone(&output.stderr),
+        );
+        let status = thread::scope(|scope| {
+            let watcher = scope.spawn(|| during(&output));
+            let started = Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().expect("wait for linear") {
+                    break status;
+                }
+                if started.elapsed() > TIMEOUT {
+                    child.kill().expect("kill hung linear");
+                    child.wait().expect("reap hung linear");
+                    panic!("linear {args:?} did not exit within {TIMEOUT:?}");
+                }
+                thread::sleep(Duration::from_millis(5));
+            };
+            output.exited.store(true, Ordering::SeqCst);
+            if let Err(panic) = watcher.join() {
+                std::panic::resume_unwind(panic);
+            }
+            status
+        });
         if let Some(stdin) = stdin {
             stdin.join().expect("stdin writer");
         }
+        if let Some(stdout) = stdout {
+            stdout.join().expect("stdout reader");
+        }
+        stderr.join().expect("stderr reader");
+        let text = |bytes: &Mutex<Vec<u8>>| {
+            String::from_utf8(bytes.lock().expect("output lock").clone())
+                .expect("child output is UTF-8")
+        };
         Run {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             code: status.code().expect("linear exited normally"),
-            stdout: stdout.join().expect("stdout reader"),
-            stderr: stderr.join().expect("stderr reader"),
+            stdout: text(&stdout_bytes),
+            stderr: text(&output.stderr),
             terminal: String::new(),
         }
     }
@@ -231,6 +319,20 @@ impl Cli {
         steps: &[(&str, &str)],
         columns: Option<u16>,
     ) -> Run {
+        let steps = steps
+            .iter()
+            .map(|(wait_for, keys)| -> Step<'_> { (*wait_for, Box::new(|_| (*keys).to_owned())) })
+            .collect();
+        self.run_tty_steps(args, steps, columns)
+    }
+
+    /// Like `run_tty`, with each step's keys made by a closure from what the
+    /// screen showed so far (lines joined, as for matching).
+    pub fn run_tty_with(&self, args: &[&str], steps: Vec<Step<'_>>) -> Run {
+        self.run_tty_steps(args, steps, None)
+    }
+
+    fn run_tty_steps(&self, args: &[&str], steps: Vec<Step<'_>>, columns: Option<u16>) -> Run {
         let binary = env!("CARGO_BIN_EXE_linear");
         let columns = columns.map(|columns| columns.to_string());
         let mut argv = Vec::new();
@@ -264,9 +366,9 @@ impl Cli {
             .stderr(Stdio::null())
             .spawn()
             .expect("spawn script");
-        let screen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let screen = Arc::new(Mutex::new(Vec::new()));
         let reader = {
-            let screen = std::sync::Arc::clone(&screen);
+            let screen = Arc::clone(&screen);
             let mut pipe = child.stdout.take().expect("stdout pipe");
             thread::spawn(move || {
                 let mut buffer = [0; 4096];
@@ -302,6 +404,7 @@ impl Cli {
                 }
                 thread::sleep(Duration::from_millis(10));
             }
+            let keys = keys(&shown().replace('\n', ""));
             stdin.write_all(keys.as_bytes()).expect("type keys");
             stdin.flush().expect("flush keys");
         }
@@ -327,6 +430,37 @@ impl Cli {
             stdout: shown(),
             stderr: String::new(),
             terminal: String::from_utf8_lossy(&screen.lock().expect("screen lock")).into_owned(),
+        }
+    }
+}
+
+/// A `run_tty_with` step: the text to wait for, and the keys to type then,
+/// made from the screen so far.
+pub type Step<'a> = (&'a str, Box<dyn FnOnce(&str) -> String + 'a>);
+
+/// What a `run_with` callback sees of the running command.
+pub struct Output {
+    stderr: Arc<Mutex<Vec<u8>>>,
+    exited: Arc<AtomicBool>,
+}
+
+impl Output {
+    /// Waits until stderr holds `needle`, and returns stderr so far. Panics
+    /// if the command exits first, or after the run timeout.
+    pub fn wait_for_stderr(&self, needle: &str) -> String {
+        let started = Instant::now();
+        loop {
+            let exited = self.exited.load(Ordering::SeqCst);
+            let text =
+                String::from_utf8_lossy(&self.stderr.lock().expect("output lock")).into_owned();
+            if text.contains(needle) {
+                return text;
+            }
+            assert!(
+                !exited && started.elapsed() < TIMEOUT,
+                "stderr never showed {needle:?}:\n{text}"
+            );
+            thread::sleep(Duration::from_millis(10));
         }
     }
 }

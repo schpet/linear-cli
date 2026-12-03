@@ -109,6 +109,8 @@ upgrading from 2.x? see [upgrading from 2.x](CHANGELOG.md#upgrading-from-2x) in 
    linear auth login
    ```
 
+   it offers OAuth as an alternative to the key: approve the CLI in your browser and skip step 1 (`linear auth login --oauth` goes straight there).
+
 3. configure your project:
 
    ```sh
@@ -404,8 +406,8 @@ scripts can tell why a command failed from its exit status, without parsing the 
 | `1`    | any other failure, including GraphQL errors such as an invalid query in `linear api` |
 | `2`    | usage error: bad flags or values, rejected before anything is sent to Linear |
 | `3`    | not found: an issue, team, project, or other entity the command looked up does not exist |
-| `4`    | authentication: no usable API key, or Linear rejected it (revoked, mistyped, or lacking access) |
-| `5`    | unavailable: Linear could not be reached, timed out, rate limited the request, or failed with a server error. Retrying later may work, but a create or update may still have taken effect |
+| `4`    | authentication: no usable login, or Linear rejected it (revoked, mistyped, or lacking access), including an OAuth login that expired or was revoked |
+| `5`    | unavailable: Linear could not be reached, timed out, rate limited the request, or failed with a server error, including while renewing an OAuth login. Retrying later may work, but a create or update may still have taken effect |
 | `130`  | cancelled at a prompt or in the editor |
 
 a bulk command (`--bulk`) that fails for several reasons exits with the first of `4`, `5`, `1`, `3` among them, so `3` means every failure was a missing item. `linear --help` lists the statuses too.

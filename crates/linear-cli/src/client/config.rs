@@ -1,4 +1,4 @@
-//! Client settings: the endpoint, the API key, deadlines, response caps and
+//! Client settings: the endpoint, the authorization header, deadlines, response caps and
 //! extra trusted certificates, and building the `reqwest` client from them.
 
 use std::error::Error as StdError;
@@ -15,6 +15,8 @@ use reqwest::tls::Certificate;
 use reqwest::{Client, Url};
 
 use super::error::SanitizedReqwestError;
+use crate::auth::credential::OAuthGrant;
+use crate::config::ConfigSecret;
 use crate::error::Error;
 
 /// The `User-Agent` sent on every request.
@@ -111,15 +113,22 @@ impl fmt::Debug for EndpointUrl {
     }
 }
 
-/// A Linear API key, sent verbatim as the `Authorization` header value.
+/// The `Authorization` header a request carries: a Linear API key sent
+/// verbatim, or an OAuth access token sent as `Bearer <token>`.
 ///
 /// Redacted in `Debug` and `Display`; the header value is marked sensitive.
+/// It also keeps the secret on its own (the key, or the token without
+/// `Bearer`), so that echoed response bodies can be redacted.
 #[derive(Clone)]
-pub struct ApiKey {
-    pub(super) value: HeaderValue,
+pub struct AuthHeader {
+    value: HeaderValue,
+    /// The whole header value, as text.
+    text: ConfigSecret,
+    /// The key or token alone.
+    secret: ConfigSecret,
 }
 
-/// Why a string is not an acceptable [`ApiKey`].
+/// Why a string is not an acceptable API key for [`AuthHeader::api_key`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiKeyError {
     Empty,
@@ -144,12 +153,13 @@ impl fmt::Display for ApiKeyError {
 
 impl StdError for ApiKeyError {}
 
-impl ApiKey {
-    /// Trims surrounding whitespace, which is never part of a key (keyring
-    /// tools and files often end it with a newline). What remains must be
-    /// non-empty visible ASCII, spaces allowed, so the value can never split
-    /// or inject a header.
-    pub fn new(text: &str) -> Result<Self, ApiKeyError> {
+impl AuthHeader {
+    /// An API key, sent as the header value itself. Surrounding whitespace
+    /// is trimmed, since it is never part of a key (keyring tools and files
+    /// often end it with a newline). What remains must be non-empty visible
+    /// ASCII, spaces allowed, so the value can never split or inject a
+    /// header.
+    pub fn api_key(text: &str) -> Result<Self, ApiKeyError> {
         let text = text.trim_matches([' ', '\t', '\r', '\n']);
         if text.is_empty() {
             return Err(ApiKeyError::Empty);
@@ -157,24 +167,49 @@ impl ApiKey {
         if let Some(index) = text.bytes().position(|byte| !(0x20..=0x7e).contains(&byte)) {
             return Err(ApiKeyError::InvalidByte { index });
         }
-        #[allow(clippy::expect_used, reason = "every byte was checked above")]
-        let mut value = HeaderValue::from_str(text).expect("visible ASCII is a valid header value");
+        Ok(Self::sensitive(text.to_owned(), text.to_owned()))
+    }
+
+    /// An OAuth grant's access token, sent as `Bearer <token>`. A grant's
+    /// tokens are always non-empty visible ASCII.
+    pub fn bearer(grant: &OAuthGrant) -> Self {
+        let token = grant.access_token().expose();
+        Self::sensitive(format!("Bearer {token}"), token.to_owned())
+    }
+
+    fn sensitive(text: String, secret: String) -> Self {
+        let mut value =
+            HeaderValue::from_str(&text).expect("visible ASCII is a valid header value");
         value.set_sensitive(true);
-        Ok(Self { value })
+        Self {
+            value,
+            text: ConfigSecret::new(text),
+            secret: ConfigSecret::new(secret),
+        }
     }
 
     pub(super) fn header_value(&self) -> HeaderValue {
         self.value.clone()
     }
-}
 
-impl fmt::Debug for ApiKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ApiKey(<redacted>)")
+    /// The whole header value: the API key, or `Bearer <token>`.
+    pub fn value(&self) -> &ConfigSecret {
+        &self.text
+    }
+
+    /// The API key or the access token alone.
+    pub fn secret(&self) -> &ConfigSecret {
+        &self.secret
     }
 }
 
-impl fmt::Display for ApiKey {
+impl fmt::Debug for AuthHeader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AuthHeader(<redacted>)")
+    }
+}
+
+impl fmt::Display for AuthHeader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("<redacted>")
     }
@@ -192,6 +227,8 @@ impl Deadline {
     pub const DEFAULT: Self = Self(Duration::from_secs(30));
     /// Image and attachment downloads, which can be large.
     pub const DOWNLOAD: Self = Self(Duration::from_secs(300));
+    /// OAuth token exchange, refresh and revocation.
+    pub const TOKEN: Self = Self(Duration::from_secs(30));
 
     pub fn duration(self) -> Duration {
         self.0
@@ -207,6 +244,8 @@ impl ResponseCap {
     pub const DEFAULT: Self = Self(NonZeroUsize::MIN.saturating_add(64 * 1024 * 1024 - 1));
     /// 256 MiB for one downloaded image or attachment, which is held in memory.
     pub const DOWNLOAD: Self = Self(NonZeroUsize::MIN.saturating_add(256 * 1024 * 1024 - 1));
+    /// 64 KiB for an OAuth token response, a few hundred bytes in practice.
+    pub const TOKEN: Self = Self(NonZeroUsize::MIN.saturating_add(64 * 1024 - 1));
 
     pub fn bytes(self) -> usize {
         self.0.get()
@@ -225,6 +264,13 @@ pub struct ClientConfig {
     /// Image and attachment downloads.
     pub download_deadline: Deadline,
     pub max_download_bytes: ResponseCap,
+    /// Reach the API endpoint (or the token endpoint) directly, ignoring
+    /// the proxy environment variables: set for OAuth traffic to a
+    /// loopback endpoint (see
+    /// [`crate::auth::oauth::OAuthEndpoints::client_config`]), so a login
+    /// never leaves the machine through a proxy. Downloads and signed
+    /// uploads, which go to Linear's storage hosts, keep the proxies.
+    pub direct: bool,
 }
 
 impl Default for ClientConfig {
@@ -235,6 +281,7 @@ impl Default for ClientConfig {
             max_response_bytes: ResponseCap::DEFAULT,
             download_deadline: Deadline::DOWNLOAD,
             max_download_bytes: ResponseCap::DOWNLOAD,
+            direct: false,
         }
     }
 }
@@ -346,16 +393,44 @@ fn follow_redirect(attempt: reqwest::redirect::Attempt<'_>) -> reqwest::redirect
 /// roots from the operating system, the bundled Mozilla set and the optional
 /// bundle.
 pub(super) fn build_client(config: &ClientConfig) -> Result<Client, ClientBuildError> {
+    build(base_builder(config)?.redirect(Policy::custom(follow_redirect)))
+}
+
+/// Builds the client for Linear's OAuth token and revocation endpoints: the
+/// same roots, CA bundle and proxies as [`build_client`], but no redirect is
+/// ever followed (a 307 or 308 would resend the form elsewhere), and every
+/// request must finish within `deadline`.
+pub(crate) fn build_token_client(
+    config: &ClientConfig,
+    deadline: Deadline,
+) -> Result<Client, ClientBuildError> {
+    build(
+        base_builder(config)?
+            .redirect(Policy::none())
+            .timeout(deadline.duration()),
+    )
+}
+
+/// The settings every client shares: user agent, no `Referer`, no retries,
+/// the optional CA bundle on top of the built-in roots, and no proxy when
+/// the config says to connect directly.
+fn base_builder(config: &ClientConfig) -> Result<reqwest::ClientBuilder, ClientBuildError> {
     let mut builder = Client::builder()
         .user_agent(USER_AGENT_VALUE)
-        .redirect(Policy::custom(follow_redirect))
         .referer(false)
         .retry(reqwest::retry::never());
+    if config.direct {
+        builder = builder.no_proxy();
+    }
     if let Some(path) = &config.ca_bundle {
         for certificate in load_pem_bundle(path)? {
             builder = builder.add_root_certificate(certificate);
         }
     }
+    Ok(builder)
+}
+
+fn build(builder: reqwest::ClientBuilder) -> Result<Client, ClientBuildError> {
     builder
         .build()
         .map_err(|error| ClientBuildError::Client(SanitizedReqwestError::new(error)))

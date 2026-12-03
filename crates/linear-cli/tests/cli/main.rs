@@ -22,6 +22,8 @@ mod label;
 mod milestone;
 mod misc;
 mod network;
+mod oauth;
+mod oauth_login;
 mod project;
 mod prompting;
 mod skill;

@@ -120,6 +120,12 @@ fn relevant(name: &str, os: OsFamily) -> bool {
                 | "TMUX"
                 | "STY"
                 | "LESSUTFCHARDEF"
+                // Whether an OAuth login can open a browser.
+                | "SSH_CONNECTION"
+                | "SSH_CLIENT"
+                | "SSH_TTY"
+                | "DISPLAY"
+                | "WAYLAND_DISPLAY"
         )
 }
 

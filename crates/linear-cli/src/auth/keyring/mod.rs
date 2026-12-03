@@ -1,9 +1,11 @@
-//! The system keyring, which holds each workspace's API key when the
-//! credentials file lists workspaces without keys.
+//! The system keyring, which holds each workspace's credential when the
+//! credentials file lists workspaces without them.
 //!
-//! Entries are named by service `linear-cli` and the workspace as account
-//! (on Windows, target `linear-cli:<workspace>`), so keys stored by earlier
-//! releases stay readable.
+//! Each workspace has two slots. API keys use service `linear-cli` and the
+//! workspace as account (on Windows, target `linear-cli:<workspace>`), so
+//! keys stored by earlier releases stay readable. OAuth grants use service
+//! `linear-cli-oauth` (target `linear-cli-oauth:<workspace>`), so an earlier
+//! release never reads a grant as a key.
 #[cfg(any(target_os = "linux", target_os = "macos", all(test, unix)))]
 mod process;
 #[cfg(any(target_os = "linux", all(test, unix)))]
@@ -13,8 +15,35 @@ mod security;
 #[cfg(windows)]
 mod windows;
 
+use crate::auth::credential::CredentialKind;
 use crate::config::{ChildEnvOverlay, ConfigSecret};
 use crate::error::Result;
+
+/// Which of a workspace's keyring entries to use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Slot {
+    ApiKey,
+    OAuth,
+}
+
+impl Slot {
+    /// The keyring service that names this slot's entries.
+    pub fn service(self) -> &'static str {
+        match self {
+            Self::ApiKey => "linear-cli",
+            Self::OAuth => "linear-cli-oauth",
+        }
+    }
+}
+
+impl From<CredentialKind> for Slot {
+    fn from(kind: CredentialKind) -> Self {
+        match kind {
+            CredentialKind::ApiKey => Self::ApiKey,
+            CredentialKind::OAuth => Self::OAuth,
+        }
+    }
+}
 
 /// A workspace's entry in the keyring.
 #[derive(Clone, Debug)]
@@ -37,14 +66,17 @@ pub enum LookupFailureCategory {
     Other,
 }
 
-/// Reads, stores and deletes API keys by workspace.
-pub trait Keyring {
-    /// The key stored for `workspace`. A missing or empty entry is a miss.
-    fn get(&self, workspace: &str) -> LookupResult;
-    /// Stores `secret` for `workspace`, replacing any existing entry.
-    fn set(&self, workspace: &str, secret: &ConfigSecret) -> Result<()>;
-    /// Deletes `workspace`'s entry; deleting a missing entry succeeds.
-    fn delete(&self, workspace: &str) -> Result<()>;
+/// Reads, stores and deletes credentials by slot and workspace. `Send` and
+/// `Sync` so that an OAuth session (`auth::oauth::session`) can hold one
+/// across the requests of a client that is shared between tasks.
+pub trait Keyring: Send + Sync {
+    /// The value stored in `workspace`'s `slot`. A missing or empty entry is
+    /// a miss.
+    fn get(&self, slot: Slot, workspace: &str) -> LookupResult;
+    /// Stores `secret` in `workspace`'s `slot`, replacing any existing entry.
+    fn set(&self, slot: Slot, workspace: &str, secret: &ConfigSecret) -> Result<()>;
+    /// Deletes `workspace`'s `slot` entry; deleting a missing entry succeeds.
+    fn delete(&self, slot: Slot, workspace: &str) -> Result<()>;
     /// Whether a keyring is there to use, checked before asking for a key
     /// so a missing keyring is reported before any other work.
     fn available(&self) -> bool {
@@ -86,13 +118,13 @@ struct Unsupported;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 impl Keyring for Unsupported {
-    fn get(&self, _: &str) -> LookupResult {
+    fn get(&self, _: Slot, _: &str) -> LookupResult {
         LookupResult::Failed(LookupFailureCategory::Unavailable)
     }
-    fn set(&self, _: &str, _: &ConfigSecret) -> Result<()> {
+    fn set(&self, _: Slot, _: &str, _: &ConfigSecret) -> Result<()> {
         Err(unsupported())
     }
-    fn delete(&self, _: &str) -> Result<()> {
+    fn delete(&self, _: Slot, _: &str) -> Result<()> {
         Err(unsupported())
     }
     fn available(&self) -> bool {
