@@ -158,7 +158,7 @@ pub fn private_dir(directory: &Path) -> io::Result<()> {
 
 /// This process's user id: the owner of a file it creates in `directory`.
 #[cfg(unix)]
-fn current_user(directory: &Path) -> io::Result<u32> {
+pub(crate) fn current_user(directory: &Path) -> io::Result<u32> {
     use std::os::unix::fs::MetadataExt;
     let (probe, file) = create_temp(directory, "owner", &Access::Owner)?;
     let user = file.metadata().map(|metadata| metadata.uid());

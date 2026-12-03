@@ -17,7 +17,7 @@ use self::server::{Reply, Server};
 use super::config::{ApiKeyError, EndpointUrlError, USER_AGENT_VALUE};
 use super::error::NetworkPhase;
 use super::{
-    ApiKey, CONTENT_TYPE_VALUE, ClientBuildError, ClientConfig, Deadline, EndpointUrl,
+    AuthHeader, CONTENT_TYPE_VALUE, ClientBuildError, ClientConfig, Deadline, EndpointUrl,
     HttpBodyShape, LinearClient, RawHttpResponse, RequestError, ResponseCap, classify_typed,
 };
 use crate::error::Failure;
@@ -43,7 +43,7 @@ fn config(deadline: Duration, cap: usize) -> ClientConfig {
 fn client_for(endpoint: &str, config: ClientConfig) -> LinearClient {
     LinearClient::new(
         EndpointUrl::parse(endpoint).expect("endpoint"),
-        ApiKey::new(FAKE_KEY).expect("fake key"),
+        AuthHeader::api_key(FAKE_KEY).expect("fake key"),
         config,
     )
     .expect("client")
@@ -131,15 +131,18 @@ fn endpoint_url_keeps_path_and_query_but_displays_only_the_origin() {
 
 #[test]
 fn api_key_accepts_visible_ascii_with_spaces_and_redacts_itself() {
-    let key = ApiKey::new("lin_api_abc DEF!~").expect("spaces allowed");
-    assert_eq!(format!("{key:?}"), "ApiKey(<redacted>)");
+    let key = AuthHeader::api_key("lin_api_abc DEF!~").expect("spaces allowed");
+    assert_eq!(format!("{key:?}"), "AuthHeader(<redacted>)");
     assert_eq!(key.to_string(), "<redacted>");
-    assert_eq!(ApiKey::new("").expect_err("empty"), ApiKeyError::Empty);
     assert_eq!(
-        ApiKey::new(" \t\r\n ").expect_err("only whitespace"),
+        AuthHeader::api_key("").expect_err("empty"),
         ApiKeyError::Empty
     );
-    ApiKey::new(" \t\r\nlin_api_fake\n ").expect("surrounding whitespace is trimmed");
+    assert_eq!(
+        AuthHeader::api_key(" \t\r\n ").expect_err("only whitespace"),
+        ApiKeyError::Empty
+    );
+    AuthHeader::api_key(" \t\r\nlin_api_fake\n ").expect("surrounding whitespace is trimmed");
     for (text, index) in [
         ("lin_api\r\nX-Injected: 1", 7),
         ("lin_api\tx", 7),
@@ -150,7 +153,7 @@ fn api_key_accepts_visible_ascii_with_spaces_and_redacts_itself() {
         ("lin_api\u{7f}", 7),
     ] {
         assert_eq!(
-            ApiKey::new(text).expect_err("rejected"),
+            AuthHeader::api_key(text).expect_err("rejected"),
             ApiKeyError::InvalidByte { index },
             "{text:?}"
         );
@@ -163,7 +166,7 @@ fn ca_bundle_must_be_a_readable_pem_file_with_certificates() {
     let build = |path: PathBuf| {
         LinearClient::new(
             EndpointUrl::parse("https://uploads.linear.app/x").expect("endpoint"),
-            ApiKey::new(FAKE_KEY).expect("fake key"),
+            AuthHeader::api_key(FAKE_KEY).expect("fake key"),
             ClientConfig {
                 ca_bundle: Some(path),
                 ..ClientConfig::default()
@@ -210,7 +213,7 @@ async fn network_failures_never_expose_the_path_query_or_api_key() {
     // Nothing listens on port 1, so the connection is refused.
     let endpoint = EndpointUrl::parse("http://127.0.0.1:1/graphql?signature=SIGNED-SECRET-TOKEN")
         .expect("endpoint");
-    let key = ApiKey::new("lin_api_SECRET_KEY_VALUE").expect("key");
+    let key = AuthHeader::api_key("lin_api_SECRET_KEY_VALUE").expect("key");
     let client =
         LinearClient::new(endpoint, key, config(Duration::from_secs(5), 1024)).expect("client");
     assert!(!format!("{client:?}").contains("SECRET"));
@@ -853,5 +856,44 @@ fn failures_are_classified_by_status_and_graphql_error() {
             expected,
             "{status} {body}"
         );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn echoed_keys_and_access_tokens_are_redacted_from_http_failures() {
+    let grant = crate::auth::test_support::grant("lin_oauth_secret");
+    for (header, sent, echoed) in [
+        (
+            AuthHeader::api_key(FAKE_KEY).expect("key"),
+            FAKE_KEY.to_owned(),
+            FAKE_KEY,
+        ),
+        (
+            AuthHeader::bearer(&grant),
+            "Bearer lin_oauth_secret".to_owned(),
+            "lin_oauth_secret",
+        ),
+    ] {
+        let body = format!("proxy error: you sent Authorization: {sent} ({echoed})");
+        let server = Server::start(vec![Reply::status(502, "text/plain", body)]);
+        let client = LinearClient::new(
+            EndpointUrl::parse(&server.url("/graphql")).expect("endpoint"),
+            header,
+            config(Duration::from_secs(10), 1024 * 1024),
+        )
+        .expect("client");
+        let failure = client
+            .query::<GetTeams, _>(teams_variables())
+            .await
+            .expect_err("bad gateway");
+        let requests = server.finish();
+        assert_eq!(requests[0].header("authorization"), Some(sent.as_str()));
+        let RequestError::Http { response, .. } = &failure else {
+            panic!("expected Http, got {failure:?}");
+        };
+        let text = String::from_utf8_lossy(&response.body).into_owned();
+        assert!(!text.contains(echoed), "{text}");
+        assert!(text.contains("<redacted>"), "{text}");
+        assert!(!failure.is_authentication_failure());
     }
 }

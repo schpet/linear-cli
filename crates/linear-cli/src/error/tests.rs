@@ -50,7 +50,7 @@ fn the_class_survives_context_hints_and_message_changes() {
     error.push_message("; more");
     assert_eq!(error.failure(), Some(Failure::NotFound));
     assert_eq!(error.exit_code(), 3);
-    assert_eq!(Error::auth("No API key configured").exit_code(), 4);
+    assert_eq!(Error::auth("No credentials configured").exit_code(), 4);
     assert_eq!(Error::reported(Failure::Unavailable).exit_code(), 5);
     assert_eq!(Error::invalid("bad").failure(), None);
 }

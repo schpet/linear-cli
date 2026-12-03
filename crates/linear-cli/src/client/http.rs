@@ -9,13 +9,14 @@ use reqwest::{StatusCode, Url};
 
 use super::config::{Deadline, EndpointUrl, ResponseCap};
 use super::error::{NetworkPhase, RawHttpResponse, SanitizedReqwestError, classify_failure};
-use super::{CONTENT_TYPE_VALUE, LinearClient};
+use super::{CONTENT_TYPE_VALUE, ClientAuth, LinearClient};
 use crate::error::{Error, Failure};
+use crate::graphql::envelope::body_names_authentication_error;
 
 /// A failure below HTTP classification, before the client attaches its
 /// origin.
 #[derive(Debug)]
-pub(super) enum ExchangeFailure {
+pub(crate) enum ExchangeFailure {
     ResponseTooLarge {
         status: StatusCode,
         limit: ResponseCap,
@@ -27,7 +28,7 @@ pub(super) enum ExchangeFailure {
     },
 }
 
-pub(super) fn classify_network(error: reqwest::Error) -> ExchangeFailure {
+pub(crate) fn classify_network(error: reqwest::Error) -> ExchangeFailure {
     if error.is_timeout() {
         return ExchangeFailure::Timeout;
     }
@@ -47,7 +48,7 @@ pub(super) fn classify_network(error: reqwest::Error) -> ExchangeFailure {
 }
 
 /// Reads the body chunk by chunk, stopping before the cap is exceeded.
-pub(super) async fn collect(
+pub(crate) async fn collect(
     mut response: reqwest::Response,
     limit: ResponseCap,
 ) -> Result<RawHttpResponse, ExchangeFailure> {
@@ -116,7 +117,8 @@ fn storage_failure(status: StatusCode) -> Failure {
     }
 }
 
-/// Whether a download from `url` carries the API key: only for exactly
+/// Whether a download from `url` carries the `Authorization` header (an API
+/// key or OAuth token): only for exactly
 /// `https://uploads.linear.app` (default port, no user name or password),
 /// where Linear serves private uploads.
 fn authenticates(url: &Url) -> bool {
@@ -139,7 +141,7 @@ impl LinearClient {
     }
 
     /// GETs an `http(s)` URL within the download deadline and size cap. The
-    /// API key is sent only to Linear's private upload origin (see
+    /// credential is sent only to Linear's private upload origin (see
     /// [`authenticates`]); a redirect elsewhere drops it, and no redirect may
     /// leave HTTPS.
     async fn download(&self, original: &str, failure_prefix: &str) -> Result<Vec<u8>, Error> {
@@ -153,11 +155,12 @@ impl LinearClient {
         }
         let authenticated = authenticates(&url);
         let mut request = self
-            .http
+            .storage
             .get(url)
             .timeout(self.download_deadline.duration());
         if authenticated {
-            request = request.header(AUTHORIZATION, self.api_key.header_value());
+            let header = self.auth.header().await?;
+            request = request.header(AUTHORIZATION, header.header_value());
         }
         let failed = |failure| bounded_failure(failure_prefix, failure, self.download_deadline);
         let response = request
@@ -179,12 +182,17 @@ impl LinearClient {
 
     /// POSTs a raw GraphQL body for the `api` command and returns the status
     /// and body text unclassified, within the API deadline and size cap.
+    ///
+    /// An authentication failure of an OAuth request (HTTP 401 or a GraphQL
+    /// `AUTHENTICATION_ERROR`) marks the session stale, so that a later
+    /// request renews the grant; the response is still returned as it is.
     pub async fn fetch_api(&self, body: String) -> Result<(StatusCode, String), Error> {
+        let header = self.auth.header().await?;
         let response = self
             .http
             .post(self.endpoint.url.clone())
             .timeout(self.deadline.duration())
-            .header(AUTHORIZATION, self.api_key.header_value())
+            .header(AUTHORIZATION, header.header_value())
             .header(CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE_VALUE))
             .body(body)
             .send()
@@ -205,6 +213,18 @@ impl LinearClient {
                     self.deadline,
                 )
             })?;
+        // Only an OAuth session acts on a rejection, so only its responses
+        // are searched for one.
+        match &self.auth {
+            ClientAuth::Static(_) => {}
+            ClientAuth::OAuth(session) => {
+                if response.status == StatusCode::UNAUTHORIZED
+                    || body_names_authentication_error(&response.body)
+                {
+                    session.mark_stale(&header);
+                }
+            }
+        }
         Ok((
             response.status,
             String::from_utf8_lossy(&response.body).into_owned(),
@@ -212,7 +232,7 @@ impl LinearClient {
     }
 
     /// PUTs a file to a pre-signed upload URL with exactly the headers Linear
-    /// returned for it; the API key is never sent. There is no total deadline
+    /// returned for it; no credential is ever sent. There is no total deadline
     /// because uploads can be large.
     pub async fn put_signed(
         &self,
@@ -234,7 +254,7 @@ impl LinearClient {
             )
         };
         let response = self
-            .http
+            .storage
             .put(target.url.clone())
             .headers(headers)
             .body(body)

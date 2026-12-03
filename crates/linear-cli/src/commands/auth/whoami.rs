@@ -1,4 +1,5 @@
 //! `auth whoami`: the authenticated user and their workspace.
+use crate::auth::CredentialKind;
 use crate::ctx::Ctx;
 use crate::error::{Result, ResultExt};
 use crate::graphql::operations::user::AuthStatus;
@@ -8,12 +9,13 @@ pub fn run(ctx: &Ctx) -> Result<()> {
 }
 
 fn whoami(ctx: &Ctx) -> Result<()> {
+    let kind = ctx.credential()?.kind();
     let client = ctx.client()?;
     let status: AuthStatus = ctx.spin(true, client.query(()))?;
-    ctx.print(render(&status))
+    ctx.print(render(&status, kind))
 }
 
-fn render(status: &AuthStatus) -> String {
+fn render(status: &AuthStatus, kind: CredentialKind) -> String {
     let viewer = &status.viewer;
     let organization = &viewer.organization;
     let mut output = format!(
@@ -29,5 +31,9 @@ fn render(status: &AuthStatus) -> String {
     } else if viewer.guest {
         output.push_str("  Role: guest\n");
     }
+    output.push_str(match kind {
+        CredentialKind::ApiKey => "Auth: API key\n",
+        CredentialKind::OAuth => "Auth: OAuth\n",
+    });
     output
 }

@@ -1117,6 +1117,7 @@ dependencies = [
  "cynic-introspection",
  "futures-util",
  "gethostname",
+ "getrandom 0.4.3",
  "icu_collator",
  "inquire",
  "keyring",

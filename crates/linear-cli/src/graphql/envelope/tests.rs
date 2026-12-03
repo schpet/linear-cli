@@ -1,4 +1,7 @@
-use super::{GraphQlRequest, ResponseError, graphql_failure, graphql_message, parse_response};
+use super::{
+    GraphQlRequest, ResponseError, body_names_authentication_error, graphql_failure,
+    graphql_message, parse_response,
+};
 use crate::error::Failure;
 use crate::graphql::operations::agent_session::GetAgentSessionDetails;
 use crate::graphql::operations::issue::UpdateIssue;
@@ -277,4 +280,27 @@ fn raw_variables_keep_an_explicit_null() {
         text.ends_with(r#""variables":{"first":100,"after":null}}"#),
         "{text}"
     );
+}
+
+#[test]
+fn a_raw_body_names_an_authentication_error_only_in_its_errors() {
+    let names =
+        |body: serde_json::Value| body_names_authentication_error(body.to_string().as_bytes());
+    let error = |code: &str| serde_json::json!({ "message": "no", "extensions": { "code": code } });
+    assert!(names(serde_json::json!({
+        "data": { "viewer": { "nested": [1, { "deep": null }] } },
+        "errors": [error("FORBIDDEN"), error("AUTHENTICATION_ERROR")],
+    })));
+    assert!(!names(
+        serde_json::json!({ "errors": [error("FORBIDDEN")] })
+    ));
+    assert!(!names(serde_json::json!({
+        "data": { "errors": [error("AUTHENTICATION_ERROR")] },
+    })));
+    // Not a GraphQL envelope, or errors that are not GraphQL errors.
+    assert!(!names(
+        serde_json::json!({ "errors": [{ "extensions": { "code": "AUTHENTICATION_ERROR" } }] })
+    ));
+    assert!(!names(serde_json::json!(["AUTHENTICATION_ERROR"])));
+    assert!(!body_names_authentication_error(b"AUTHENTICATION_ERROR"));
 }

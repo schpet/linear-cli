@@ -108,7 +108,7 @@ fn missing_credentials_fail_with_a_login_hint() {
         .endpoint(&api)
         .run(&["team", "list"])
         .auth_failure()
-        .stderr_has("No API key configured")
+        .stderr_has("No credentials configured")
         .stderr_has("linear auth login");
     assert!(api.requests().is_empty());
 }
@@ -177,7 +177,7 @@ fn missing_credentials_exit_4() {
     Cli::new()
         .run(&VIEW)
         .auth_failure()
-        .stderr_has("No API key configured");
+        .stderr_has("No credentials configured");
     Cli::new()
         .credentials("default = \"acme\"\nacme = \"lin_api_x\"\n")
         .run(&["--workspace", "other", "issue", "view", "ENG-1"])

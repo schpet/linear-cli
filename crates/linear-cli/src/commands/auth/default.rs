@@ -9,8 +9,9 @@ pub fn run(ctx: &Ctx, args: &AuthDefault) -> Result<()> {
 }
 
 fn set_default(ctx: &Ctx, args: &AuthDefault) -> Result<()> {
-    let mut credentials = super::credentials(ctx)?;
-    let workspaces = credentials.workspaces();
+    let credentials = super::credentials(ctx)?;
+    let store = ctx.credentials()?;
+    let workspaces = store.workspaces();
     match workspaces {
         [] => {
             return Err(Error::auth("No workspaces configured")
@@ -21,15 +22,15 @@ fn set_default(ctx: &Ctx, args: &AuthDefault) -> Result<()> {
     }
     let target = match super::named_workspace(ctx, args.workspace_name.as_deref())? {
         Some(target) => {
-            if !credentials.has_workspace(target) {
+            if store.kind(target).is_none() {
                 return Err(Error::invalid(format!("Workspace not found: {target}"))
                     .with_hint(format!("Available workspaces: {}", workspaces.join(", "))));
             }
             target.to_owned()
         }
-        None => pick(ctx, workspaces, credentials.default())?,
+        None => pick(ctx, workspaces, store.default())?,
     };
-    if credentials.default() == Some(target.as_str()) {
+    if store.default() == Some(target.as_str()) {
         return ctx.print(format!("\"{target}\" is already the default workspace\n"));
     }
     credentials.set_default(&target)?;

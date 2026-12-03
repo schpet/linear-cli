@@ -9,15 +9,19 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::auth::credential::{CredentialKind, OAuthGrant};
 use crate::auth::keyring;
+use crate::auth::oauth::{
+    self, SECURITY_SETTINGS,
+    session::{OAuthSession, SessionInit},
+    token::TokenClient,
+};
 use crate::auth::{
-    self, ApiKeyInput, CredentialSelection, CredentialSelectionInputs, CredentialStore,
-    CredentialWarning, LookupFailureCategory, WorkspaceChoice,
+    self, ApiKeyInput, CredentialFormat, CredentialSelection, CredentialSelectionInputs,
+    CredentialStore, CredentialWarning, LookupFailureCategory, WorkspaceChoice,
 };
-use crate::client::{ApiKey, LinearClient};
-use crate::config::{
-    ChildEnvOverlay, ConfigOptions, ConfigSecret, NetworkEnv, OptionSource, StartupConfig,
-};
+use crate::client::{AuthHeader, ClientAuth, LinearClient};
+use crate::config::{ChildEnvOverlay, ConfigOptions, ConfigSecret, OptionSource, StartupConfig};
 use crate::error::{Error, Result};
 use crate::graphql::operations::user::GetViewer;
 use crate::platform::kitty::{CellSize, InlineImages};
@@ -168,8 +172,7 @@ impl Ctx {
     /// stored credential in use or, with an API key from the environment or
     /// a config file, the configured `workspace` option (if any).
     pub fn scope(&self) -> Result<WorkspaceScope<'_>> {
-        let (_, stored) = self.credential()?;
-        let workspace = stored.or_else(|| {
+        let workspace = self.credential()?.workspace().or_else(|| {
             self.options()
                 .workspace()
                 .map(|value| value.value().as_str())
@@ -185,22 +188,62 @@ impl Ctx {
         if let Some(client) = self.client.get() {
             return Ok(client);
         }
-        let client = connect(self.options(), self.api_key()?, &self.config.network_env)?;
+        let client = self.connect(self.credential()?)?;
         Ok(self.client.get_or_init(|| client))
     }
 
-    /// The API key commands authenticate with, after reporting any
+    /// The credential commands authenticate with, after reporting any
     /// credential warnings.
-    pub fn api_key(&self) -> Result<&ConfigSecret> {
-        Ok(self.credential()?.0)
-    }
-
-    /// The key commands authenticate with and the stored workspace it belongs
-    /// to, after reporting any credential warnings.
-    fn credential(&self) -> Result<(&ConfigSecret, Option<&str>)> {
+    pub fn credential(&self) -> Result<Credential<'_>> {
         let selected = select_credential(&self.selection(), self.credentials()?);
         self.report_credential_warnings()?;
         selected
+    }
+
+    /// Builds an API client that authenticates with `credential`. An OAuth
+    /// login gets a session that renews it, and is refused (exit 2) before
+    /// anything is sent when the endpoint may not receive OAuth tokens.
+    pub fn connect(&self, credential: Credential<'_>) -> Result<LinearClient> {
+        let config = self.config.network_env.client_config();
+        let (auth, config) = match credential {
+            Credential::ApiKey { secret, .. } => {
+                (ClientAuth::Static(api_key_header(secret)?), config)
+            }
+            Credential::OAuth { grant, workspace } => {
+                let session = self.oauth_session(workspace, grant)?;
+                let config = session.endpoints().client_config(config);
+                (ClientAuth::OAuth(Arc::new(session)), config)
+            }
+        };
+        Ok(LinearClient::new(
+            self.options().endpoint().value().clone(),
+            auth,
+            config,
+        )?)
+    }
+
+    /// A session that authenticates with `workspace`'s stored OAuth `grant`
+    /// and renews it in the credentials file. Fails with exit 2 when the
+    /// configured endpoint may not receive OAuth tokens (see
+    /// [`oauth::endpoints`]).
+    pub fn oauth_session(&self, workspace: &str, grant: &OAuthGrant) -> Result<OAuthSession> {
+        let endpoints = oauth::endpoints(self.options().endpoint())?;
+        let credentials_path = self.credentials_path().ok_or_else(|| {
+            Error::new("Could not determine where the credentials file lives")
+                .with_hint("Set HOME (or XDG_CONFIG_HOME).")
+        })?;
+        let tokens =
+            TokenClient::new(&endpoints.client_config(self.config.network_env.client_config()))?;
+        Ok(OAuthSession::new(SessionInit {
+            workspace: workspace.to_owned(),
+            is_default: self.credentials()?.default() == Some(workspace),
+            plaintext: self.credentials()?.format() == CredentialFormat::Inline,
+            credentials_path: credentials_path.to_owned(),
+            keyring: keyring::native(&self.config.child_env),
+            endpoints,
+            tokens,
+            grant: grant.clone(),
+        }))
     }
 
     /// Prints, once, the warnings reading credentials produced so far: an
@@ -581,23 +624,68 @@ pub fn selection_inputs<'a>(
     }
 }
 
-/// The API key `inputs` select, or why there is none.
-pub fn select_key<'a>(
-    inputs: &CredentialSelectionInputs<'a>,
-    credentials: &'a CredentialStore,
-) -> Result<&'a ConfigSecret> {
-    Ok(select_credential(inputs, credentials)?.0)
+/// The credential a command authenticates with.
+#[derive(Clone, Copy)]
+pub enum Credential<'a> {
+    /// An API key: stored for `workspace`, or (with `None`) set in the
+    /// environment or a config file, whose workspace is not known locally.
+    ApiKey {
+        secret: &'a ConfigSecret,
+        workspace: Option<&'a str>,
+    },
+    /// The stored OAuth login of `workspace`.
+    OAuth {
+        grant: &'a OAuthGrant,
+        workspace: &'a str,
+    },
 }
 
-/// The API key `inputs` select and the stored workspace it belongs to, or why
-/// there is none.
-fn select_credential<'a>(
+impl<'a> Credential<'a> {
+    pub fn kind(&self) -> CredentialKind {
+        match self {
+            Self::ApiKey { .. } => CredentialKind::ApiKey,
+            Self::OAuth { .. } => CredentialKind::OAuth,
+        }
+    }
+
+    /// The stored workspace the credential belongs to; `None` for an API key
+    /// from the environment or a config file.
+    pub fn workspace(&self) -> Option<&'a str> {
+        match self {
+            Self::ApiKey { workspace, .. } => *workspace,
+            Self::OAuth { workspace, .. } => Some(workspace),
+        }
+    }
+}
+
+impl std::fmt::Debug for Credential<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credential")
+            .field("kind", &self.kind())
+            .field("workspace", &self.workspace())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The `Authorization` header for an API key.
+pub fn api_key_header(secret: &ConfigSecret) -> Result<AuthHeader> {
+    AuthHeader::api_key(secret.expose())
+        .map_err(|error| Error::auth("API key cannot be used as an HTTP header").with_source(error))
+}
+
+/// The credential `inputs` select from `credentials`, or why there is none.
+pub fn select_credential<'a>(
     inputs: &CredentialSelectionInputs<'a>,
     credentials: &'a CredentialStore,
-) -> Result<(&'a ConfigSecret, Option<&'a str>)> {
+) -> Result<Credential<'a>> {
     match auth::resolve(inputs, credentials) {
-        CredentialSelection::Selected { secret, workspace } => Ok((secret, workspace)),
-        CredentialSelection::NoKey => Err(Error::auth("No API key configured").with_hint(
+        CredentialSelection::Selected { secret, workspace } => {
+            Ok(Credential::ApiKey { secret, workspace })
+        }
+        CredentialSelection::OAuth { grant, workspace } => {
+            Ok(Credential::OAuth { grant, workspace })
+        }
+        CredentialSelection::NoKey => Err(Error::auth("No credentials configured").with_hint(
             "Set LINEAR_API_KEY, add api_key to .linear.toml, or run `linear auth login`.",
         )),
         CredentialSelection::EnvWorkspaceConflict { source } => {
@@ -616,18 +704,35 @@ fn select_credential<'a>(
         CredentialSelection::Unavailable {
             workspace,
             choice,
-            stored: true,
+            stored: Some(kind),
+            keyring_failed,
         } => Err(Error::auth(format!(
-            "No usable API key for workspace \"{workspace}\"{}",
+            "No usable login for workspace \"{workspace}\"{}",
             chosen_by(&choice)
         ))
-        .with_hint(format!(
-            "Run `linear auth login` to store its key again, or `linear auth logout {workspace}` to forget it."
-        ))),
+        .with_hint(match (kind, keyring_failed) {
+            (CredentialKind::ApiKey, _) => format!(
+                "Run `linear auth login` to log in to it again, or `linear auth logout {workspace}` to forget it."
+            ),
+            // Forgetting it needs the keyring too, so only access helps;
+            // Linear can end the login meanwhile.
+            (CredentialKind::OAuth, true) => format!(
+                "Restore access to the system keyring and try again. To end this login at \
+                 Linear now, revoke it at {SECURITY_SETTINGS}."
+            ),
+            // Logging out revokes an OAuth login first, which needs the
+            // grant that cannot be read.
+            (CredentialKind::OAuth, false) => format!(
+                "Run `linear auth login` to log in to it again, or `linear auth logout \
+                 {workspace} --local-only` to forget it; then revoke the old login at \
+                 {SECURITY_SETTINGS}."
+            ),
+        })),
         CredentialSelection::Unavailable {
             workspace,
             choice,
-            stored: false,
+            stored: None,
+            ..
         } => Err(Error::auth(format!(
             "Workspace \"{workspace}\"{} not found in credentials",
             chosen_by(&choice)
@@ -647,23 +752,8 @@ fn chosen_by(choice: &WorkspaceChoice) -> String {
     }
 }
 
-/// Builds an API client that authenticates with `secret`.
-pub fn connect(
-    options: &ConfigOptions,
-    secret: &ConfigSecret,
-    network_env: &NetworkEnv,
-) -> Result<LinearClient> {
-    let key = ApiKey::new(secret.expose()).map_err(|error| {
-        Error::auth("API key cannot be used as an HTTP header").with_source(error)
-    })?;
-    Ok(LinearClient::new(
-        options.endpoint().value().clone(),
-        key,
-        network_env.client_config(),
-    )?)
-}
-
-fn credential_warning(warning: &CredentialWarning) -> String {
+/// A credential warning as the line printed to stderr.
+pub fn credential_warning(warning: &CredentialWarning) -> String {
     match warning {
         CredentialWarning::InvalidDefault { workspace } => format!(
             "Warning: Default workspace \"{workspace}\" is not in the workspaces list. Run `linear auth default <workspace>` to set a valid default."
@@ -683,5 +773,8 @@ fn credential_warning(warning: &CredentialWarning) -> String {
             };
             format!("Warning: Failed to read keyring for workspace \"{workspace}\": {reason}")
         }
+        CredentialWarning::CorruptOAuth { workspace } => format!(
+            "Warning: The stored OAuth login for workspace \"{workspace}\" is unreadable. Run `linear auth login` to log in again."
+        ),
     }
 }

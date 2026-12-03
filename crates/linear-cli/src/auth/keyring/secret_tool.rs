@@ -1,6 +1,8 @@
 //! The Secret Service keyring through libsecret's `secret-tool`.
+use std::process::Output;
+
 use super::process::{Tool, printed_key};
-use super::{Keyring, LookupFailureCategory, LookupResult};
+use super::{Keyring, LookupFailureCategory, LookupResult, Slot};
 use crate::config::ConfigSecret;
 use crate::error::Result;
 
@@ -26,34 +28,38 @@ impl SecretTool {
     }
 }
 
-fn attributes(workspace: &str) -> [String; 4] {
+fn attributes(slot: Slot, workspace: &str) -> [String; 4] {
     [
         "service".to_owned(),
-        "linear-cli".to_owned(),
+        slot.service().to_owned(),
         "account".to_owned(),
         workspace.to_owned(),
     ]
 }
 
-fn arguments(action: &str, workspace: &str) -> Vec<String> {
+fn arguments(action: &str, slot: Slot, workspace: &str) -> Vec<String> {
     std::iter::once(action.to_owned())
-        .chain(attributes(workspace))
+        .chain(attributes(slot, workspace))
         .collect()
 }
 
+/// Whether `secret-tool` found nothing to act on: it exits 1 without a
+/// message when no item matches.
+fn no_match(output: &Output) -> bool {
+    output.status.code() == Some(1)
+        && std::str::from_utf8(&output.stderr).is_ok_and(|stderr| stderr.trim().is_empty())
+}
+
 impl Keyring for SecretTool {
-    fn get(&self, workspace: &str) -> LookupResult {
-        let output = match self.tool.run(&arguments("lookup", workspace), None) {
+    fn get(&self, slot: Slot, workspace: &str) -> LookupResult {
+        let output = match self.tool.run(&arguments("lookup", slot, workspace), None) {
             Ok(output) => output,
             Err(error) => return LookupResult::Failed(error.category()),
         };
         if output.status.success() {
             return printed_key(output.stdout);
         }
-        // secret-tool exits 1 without a message when nothing matches.
-        let missing = output.status.code() == Some(1)
-            && String::from_utf8(output.stderr).is_ok_and(|stderr| stderr.trim().is_empty());
-        if missing {
+        if no_match(&output) {
             LookupResult::Miss
         } else {
             LookupResult::Failed(LookupFailureCategory::Other)
@@ -62,23 +68,27 @@ impl Keyring for SecretTool {
 
     /// The secret goes to stdin, never to the arguments, where other users
     /// could see it.
-    fn set(&self, workspace: &str, secret: &ConfigSecret) -> Result<()> {
+    fn set(&self, slot: Slot, workspace: &str, secret: &ConfigSecret) -> Result<()> {
         let args: Vec<String> = ["store".to_owned(), "--label".to_owned()]
             .into_iter()
-            .chain([format!("linear-cli: {workspace}")])
-            .chain(attributes(workspace))
+            .chain([format!("{}: {workspace}", slot.service())])
+            .chain(attributes(slot, workspace))
             .collect();
         let output = self
             .tool
             .run_change(&args, Some(secret.expose().as_bytes()), INSTALL_HINT)?;
-        self.tool.check(&output, "store", &[0])
+        self.tool.check(&output, "store", &[0], Some(secret))
     }
 
-    fn delete(&self, workspace: &str) -> Result<()> {
-        let output = self
-            .tool
-            .run_change(&arguments("clear", workspace), None, INSTALL_HINT)?;
-        self.tool.check(&output, "clear", &[0])
+    fn delete(&self, slot: Slot, workspace: &str) -> Result<()> {
+        let output =
+            self.tool
+                .run_change(&arguments("clear", slot, workspace), None, INSTALL_HINT)?;
+        // Nothing to clear: the entry is already gone, as asked.
+        if no_match(&output) {
+            return Ok(());
+        }
+        self.tool.check(&output, "clear", &[0], None)
     }
 
     /// Whether `secret-tool` runs at all; without arguments it only prints

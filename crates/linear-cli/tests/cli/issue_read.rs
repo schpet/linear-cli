@@ -6,7 +6,7 @@ use crate::team::{resolve_vars, resolved};
 
 const PROJECT_URL: &str = "https://linear.app/acme/project/launch-bea01";
 
-fn issue(comments: bool) -> Value {
+pub fn issue(comments: bool) -> Value {
     let mut issue = json!({
         "trashed": null, "archivedAt": null,
         "identifier": "ENG-1", "title": "Fix the widget",

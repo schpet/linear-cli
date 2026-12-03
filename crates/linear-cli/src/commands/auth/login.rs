@@ -1,15 +1,19 @@
-//! `auth login`: check an API key with Linear, then store it.
+//! `auth login`: check an API key or an OAuth login with Linear, then store
+//! it.
+mod oauth;
+
 use std::io::Read;
 
 use crate::auth::keyring::Keyring;
-use crate::auth::mutation::Credentials;
-use crate::auth::{ApiKeyInput, CredentialFormat};
+use crate::auth::mutation::{self, Added, Credentials, Storage};
+use crate::auth::{ApiKeyInput, CredentialKind, StoredCredential};
 use crate::cli::auth::AuthLogin;
-use crate::client::{ApiKey, LinearClient, RequestError};
+use crate::client::{AuthHeader, LinearClient, RequestError};
 use crate::config::{ConfigSecret, OptionSource};
 use crate::ctx::Ctx;
 use crate::error::{Error, Failure, Result, ResultExt};
-use crate::graphql::operations::user::GetViewerAccount;
+use crate::graphql::operations::user::{GetViewerAccount, ViewerAccount};
+use crate::platform::prompt::Choice;
 use crate::platform::style;
 
 const KEY_HINT: &str = "Create one at https://linear.app/settings/account/security";
@@ -18,12 +22,54 @@ pub fn run(ctx: &Ctx, args: &AuthLogin) -> Result<()> {
     login(ctx, args).context("Failed to login")
 }
 
+/// How a login proves who the user is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Method {
+    ApiKey,
+    OAuth,
+}
+
 fn login(ctx: &Ctx, args: &AuthLogin) -> Result<()> {
-    let mut credentials = super::credentials(ctx)?;
+    match method(ctx, args)? {
+        Method::ApiKey => api_key_login(ctx, args),
+        Method::OAuth => oauth::login(ctx, args),
+    }
+}
+
+/// `--oauth`, or an API key from `--key` or piped stdin; otherwise, on a
+/// terminal, the user picks (API key first, as the default). Without a
+/// terminal it stays an API key login, which then says how to give one.
+fn method(ctx: &Ctx, args: &AuthLogin) -> Result<Method> {
+    if args.oauth {
+        return Ok(Method::OAuth);
+    }
+    if args.key.is_some() || !ctx.stdin_tty() || !ctx.interactive() {
+        return Ok(Method::ApiKey);
+    }
+    ctx.prompter()?.select(
+        "How do you want to log in?",
+        vec![
+            Choice::new("API key", Method::ApiKey),
+            Choice::new("OAuth (log in with your browser)", Method::OAuth),
+        ],
+    )
+}
+
+fn api_key_login(ctx: &Ctx, args: &AuthLogin) -> Result<()> {
+    let credentials = super::credentials(ctx)?;
     let store = ctx.credentials()?;
     let keyring = store.keyring();
-    let plaintext = credentials.stores_plaintext(args.plaintext);
-    if !plaintext && !keyring.available() {
+    // With --workspace the target is known before the key is read, so a
+    // plaintext login that would copy another workspace's OAuth login out
+    // of the keyring is refused before anything is asked or sent. Without
+    // it, `Locked::add` checks under the lock once the key names it.
+    let storage = mutation::storage(
+        &store.file_parts(),
+        ctx.workspace(),
+        CredentialKind::ApiKey,
+        args.plaintext,
+    )?;
+    if storage == Storage::Keyring && !keyring.available() {
         return Err(no_keyring(ctx, keyring));
     }
     let key = clean_key(match &args.key {
@@ -32,7 +78,7 @@ fn login(ctx: &Ctx, args: &AuthLogin) -> Result<()> {
     })?;
     let client = LinearClient::new(
         ctx.options().endpoint().value().clone(),
-        ApiKey::new(key.expose()).map_err(|error| {
+        AuthHeader::api_key(key.expose()).map_err(|error| {
             Error::auth("API key cannot be used as an HTTP header").with_source(error)
         })?,
         ctx.config().network_env.client_config(),
@@ -41,16 +87,47 @@ fn login(ctx: &Ctx, args: &AuthLogin) -> Result<()> {
         .spin(true, client.query::<GetViewerAccount, _>(()))
         .map_err(rejected_key)?
         .viewer;
-    let organization = &viewer.organization;
-    let existed = credentials.has_workspace(&organization.url_key);
-    let was_keyring = credentials.format() == CredentialFormat::Metadata;
+    // Only the flag: a workspace from `.linear.toml` or LINEAR_WORKSPACE
+    // says which login other commands use, not which one this stores.
+    if let Some(wanted) = ctx.workspace()
+        && wanted != viewer.organization.url_key
     {
-        let _spinner = ctx.spinner(true, "");
-        credentials.add(&organization.url_key, key, args.plaintext, store, keyring)?;
+        let got = &viewer.organization.url_key;
+        return Err(Error::failed(
+            Failure::Auth,
+            format!("This API key belongs to {got}, not {wanted}"),
+        )
+        .with_hint(format!(
+            "Create a key in {wanted}, or drop --workspace to store this one for {got}."
+        )));
     }
+    let added = {
+        let _spinner = ctx.spinner(true, "");
+        credentials.add(
+            &viewer.organization.url_key,
+            StoredCredential::ApiKey(key),
+            args.plaintext,
+            storage,
+        )?
+    };
+    report(ctx, &credentials, keyring, &viewer, &added, Method::ApiKey)
+}
 
+/// Revokes the OAuth login the new one replaced, first, then prints what
+/// the login stored and its warnings: problems the change survived, the
+/// revocation's, the offer to move plaintext logins to the keyring, and an
+/// overriding `LINEAR_API_KEY`.
+fn report(
+    ctx: &Ctx,
+    credentials: &Credentials,
+    keyring: &dyn Keyring,
+    viewer: &ViewerAccount,
+    added: &Added,
+    method: Method,
+) -> Result<()> {
+    let organization = &viewer.organization;
     let color = ctx.color();
-    let mut output = if existed {
+    let mut output = if added.existed {
         format!(
             "Updated credentials for workspace: {} ({})\n",
             organization.name, organization.url_key
@@ -62,34 +139,61 @@ fn login(ctx: &Ctx, args: &AuthLogin) -> Result<()> {
         )
     };
     output.push_str(&format!("  User: {} <{}>\n", viewer.name, viewer.email));
-    if credentials.workspaces().len() == 1 {
+    match method {
+        Method::ApiKey => {}
+        Method::OAuth => output.push_str("  Authorized with OAuth\n"),
+    }
+    if added.workspaces.len() == 1 {
         output.push_str("  Set as default workspace\n");
     }
-    if plaintext && !args.plaintext {
+    // The new credential is installed and nothing references the one it
+    // replaced: revoke that before any output, which can fail.
+    let revoke_warning = added.superseded.as_ref().and_then(|superseded| {
+        super::revoke::discard_quietly(
+            ctx,
+            superseded,
+            &format!(
+                "the previous OAuth login for workspace \"{}\"",
+                organization.url_key
+            ),
+        )
+    });
+    if added.storage == Storage::MatchingPlaintext {
         output.push_str(&style::yellow(
             "Note: Credential stored as plaintext to match existing format.",
-            color,
-        ));
-        output.push('\n');
-    } else if args.plaintext && was_keyring && credentials.workspaces().len() > 1 {
-        output.push_str(&style::yellow(
-            "Note: Every workspace's key is now stored as plaintext in the credentials file.",
             color,
         ));
         output.push('\n');
     }
     ctx.print(output)?;
 
-    if plaintext && !args.plaintext {
-        offer_migration(ctx, &mut credentials, keyring)?;
+    let stderr_color = ctx.terminal().stderr_color();
+    for warning in &added.warnings {
+        ctx.eprint(format!(
+            "{}\n",
+            style::warning(&format!("Warning: {warning}"), stderr_color)
+        ))?;
+    }
+    if let Some(warning) = revoke_warning {
+        ctx.eprint(format!("{}\n", style::warning(&warning, stderr_color)))?;
+    }
+    // Where secrets now live is a warning, not part of the result.
+    if added.converted && added.workspaces.len() > 1 {
+        ctx.eprint(format!(
+            "{}\n",
+            style::yellow(
+                "Note: Every workspace's key is now stored as plaintext in the credentials file.",
+                stderr_color,
+            )
+        ))?;
+    }
+    if added.storage == Storage::MatchingPlaintext {
+        offer_migration(ctx, credentials, keyring)?;
     }
     if matches!(ApiKeyInput::from_options(ctx.options()), ApiKeyInput::Raw { value, .. } if !value.expose().is_empty())
     {
         let warning = "Warning: LINEAR_API_KEY is set and takes precedence over stored credentials.\nRemove it from your shell config to use multi-workspace auth.";
-        ctx.eprint(format!(
-            "{}\n",
-            style::warning(warning, ctx.terminal().stderr_color())
-        ))?;
+        ctx.eprint(format!("{}\n", style::warning(warning, stderr_color)))?;
     }
     Ok(())
 }
@@ -183,7 +287,7 @@ fn rejected_key(failure: RequestError) -> Error {
 
 /// Offers to move plaintext keys to the keyring. Only asked on a terminal;
 /// otherwise the command is suggested.
-fn offer_migration(ctx: &Ctx, credentials: &mut Credentials, keyring: &dyn Keyring) -> Result<()> {
+fn offer_migration(ctx: &Ctx, credentials: &Credentials, keyring: &dyn Keyring) -> Result<()> {
     if !keyring.available() {
         return Ok(());
     }
@@ -207,7 +311,7 @@ fn offer_migration(ctx: &Ctx, credentials: &mut Credentials, keyring: &dyn Keyri
     }
     let migrated = {
         let _spinner = ctx.spinner(true, "");
-        credentials.migrate(keyring)?
+        credentials.migrate()?
     };
     ctx.print(format!(
         "Migrated {} workspace(s) to system keyring.\n",
