@@ -421,7 +421,7 @@ skill_issue_archive = '''
 
 ```bash
 linear issue complete ENG-123                  # or `issue cancel`; Linear archives closed issues later
-linear issue delete ENG-123                    # trash; restorable in Linear for 30 days
+linear issue delete ENG-123                    # trash; `issue unarchive` restores it for 30 days
 linear issue archive ENG-123 --yes             # rarely appropriate, see below
 ```
 

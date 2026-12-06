@@ -23,6 +23,7 @@ mod relation;
 mod start;
 mod title;
 mod transition;
+mod unarchive;
 mod update;
 mod url;
 mod vcs_start;
@@ -76,6 +77,7 @@ pub fn run(ctx: &Ctx, command: &IssueCommand) -> Result<()> {
                 .with_hint(REMOVED_COMMITS_HINT))
         }
         IssueCommand::Archive(args) => archive::run(ctx, args),
+        IssueCommand::Unarchive(args) => unarchive::run(ctx, args),
         IssueCommand::Delete(args) => delete::run(ctx, args),
         IssueCommand::Create(args) => create::run(ctx, args),
         IssueCommand::Update(args) => update::run(ctx, args),

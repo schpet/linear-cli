@@ -170,6 +170,7 @@ linear issue update ENG-123 --milestone "Phase 2"  # set milestone on existing i
 linear issue update ENG-123 --clear-due-date --clear-parent  # remove values (also --clear-estimate, --clear-project, --clear-milestone, --clear-cycle, --unassign)
 linear issue archive ENG-123 --yes  # archive an issue (Linear normally auto-archives closed issues; see docs/usage.md)
 linear issue archive --yes --bulk ENG-123 ENG-124  # archive several issues
+linear issue unarchive ENG-123 --yes  # unarchive an issue, or restore a deleted one from the trash
 linear issue delete ENG-123   # delete an issue
 linear issue comment list ENG-123          # list comments on an issue
 linear issue comment add ENG-123           # add a comment to an issue

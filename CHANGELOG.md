@@ -4,6 +4,8 @@
 
 ### Added
 
+- `issue unarchive` unarchives an issue, or restores a deleted issue that is still in the trash. Like `issue archive`, it asks first unless `--yes` is passed, and takes several issues with `--bulk`, `--bulk-file` or `--bulk-stdin`. An issue that is not archived is left as it is.
+
 - `issue view` shows a `Blocked by:` line under the state for each unfinished issue blocking it, using the same rule as the blocked column in `issue mine` and `issue query`, and a `Blocks:` line for each unfinished issue it blocks. `issue view --json` includes the issue's `relations` and `inverseRelations`, and its `state` gains its workflow `type`. Custom issue view templates can use `display.blocked_by` and `display.blocks`.
 
 ## [4.0.0] - 2026-11-30
