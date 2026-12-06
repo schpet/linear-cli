@@ -50,7 +50,9 @@ impl Lifecycle {
     pub fn warn(self, ctx: &Ctx, identifier: &str) -> Result<()> {
         if let Some(description) = self.description(identifier) {
             let remedy = match self {
-                Self::Deleted(_) => "; restore it in Linear before working on it",
+                Self::Deleted(_) => {
+                    "; restore it with `linear issue unarchive` before working on it"
+                }
                 Self::Active | Self::Archived(_) => "",
             };
             ctx.eprint(format!("Warning: {description}{remedy}.\n"))?;
@@ -71,7 +73,10 @@ impl Lifecycle {
             self.description(identifier)
                 .expect("deleted lifecycle has a description"),
         )
-        .with_hint("Restore it in Linear first.")
+        .with_hint(format!(
+            "Restore it first with `linear issue unarchive {}`.",
+            single_line(identifier)
+        ))
     }
 
     /// Only positive trash membership explains a rejected write. An archive is
@@ -88,9 +93,10 @@ impl Lifecycle {
                 )
                 .with_source(original),
             Self::Archived(_) => original.with_hint(format!(
-                "{}. Open it in Linear to inspect or unarchive it.",
+                "{}. To unarchive it, run `linear issue unarchive {}`.",
                 self.description(issue)
-                    .expect("archived lifecycle has a description")
+                    .expect("archived lifecycle has a description"),
+                single_line(issue)
             )),
         }
     }

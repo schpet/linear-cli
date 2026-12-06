@@ -1827,7 +1827,7 @@ fn update_explains_a_deleted_issue_without_retrying_the_mutation() {
     let run = Cli::for_api(&api).run(&["issue", "update", "ENG-1", "-t", "New title"]);
     run.not_found()
         .stderr_has("ENG-1 was deleted on 2026-11-09")
-        .stderr_has("Restore it in Linear first");
+        .stderr_has("Restore it first with `linear issue unarchive ENG-");
     assert!(run.stdout.is_empty(), "{run}");
     assert_eq!(api.operations(), ["UpdateIssue", "GetIssueLifecycle"]);
 }
