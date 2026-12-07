@@ -49,6 +49,13 @@ pub enum IssueCommand {
     /// https://linear.app/docs/delete-archive-issues
     #[command(mut_arg("bulk", |arg| arg.help(BULK_ISSUES_HELP)))]
     Archive(IssueArchive),
+    /// Unarchive an issue, or restore it from the trash
+    ///
+    /// Brings back an issue that was archived, by Linear or by `issue
+    /// archive`, or deleted with `issue delete` while it is still in the
+    /// trash. An issue that is neither is left as it is.
+    #[command(mut_arg("bulk", |arg| arg.help(BULK_ISSUES_HELP)))]
+    Unarchive(IssueUnarchive),
     /// Move an issue to its team's first started status
     ///
     /// Changes only the issue's status, like Linear's "Move issue to started
@@ -621,6 +628,22 @@ pub struct IssuePullRequest {
 
 #[derive(Debug, Args)]
 pub struct IssueArchive {
+    /// Issue ID like ENG-123, a URL, @git or @jj; required unless a --bulk
+    /// option is given
+    #[arg(
+        value_name = "ISSUE",
+        conflicts_with_all = ["bulk", "bulk_file", "bulk_stdin"],
+        required_unless_present_any = ["bulk", "bulk_file", "bulk_stdin"]
+    )]
+    pub issue_id: Option<IssueRef>,
+    #[command(flatten)]
+    pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub bulk: super::BulkArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct IssueUnarchive {
     /// Issue ID like ENG-123, a URL, @git or @jj; required unless a --bulk
     /// option is given
     #[arg(

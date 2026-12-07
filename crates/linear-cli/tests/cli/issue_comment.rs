@@ -1332,7 +1332,7 @@ fn add_explains_a_deleted_issue_after_linear_rejects_the_comment() {
     let run = Cli::for_api(&api).run(&["issue", "comment", "add", "ENG-1", "--body", "Hello"]);
     run.not_found()
         .stderr_has("ENG-1 was deleted on 2026-11-09")
-        .stderr_has("Restore it in Linear first");
+        .stderr_has("Restore it first with `linear issue unarchive ENG-");
     assert!(run.stdout.is_empty(), "{run}");
     assert_eq!(api.operations(), ["AddComment", "GetIssueLifecycle"]);
     assert_eq!(api.variables("GetIssueLifecycle"), json!({ "id": "ENG-1" }));
@@ -1358,7 +1358,7 @@ fn rejected_comment_preserves_other_errors_and_diagnoses_only_missing_issues() {
             Some(
                 json!({ "issue": { "identifier": "ENG-1", "trashed": null, "archivedAt": "2026-11-09T20:50:36.574Z" } }),
             ),
-            "ENG-1 was archived on 2026-11-09",
+            "ENG-1 was archived on 2026-11-09. To unarchive it, run `linear issue unarchive ENG-1`.",
         ),
         (
             "Entity not found: Comment",
@@ -1414,7 +1414,7 @@ fn comment_update_explains_the_owning_deleted_issue() {
     let run = Cli::for_api(&api).run(&["issue", "comment", "update", COMMENT_ID, "-b", "Hi"]);
     run.not_found()
         .stderr_has("ENG-7 was deleted (in trash)")
-        .stderr_has("Restore it in Linear first");
+        .stderr_has("Restore it first with `linear issue unarchive ENG-");
     assert_eq!(
         api.operations(),
         ["UpdateComment", "GetCommentIssueLifecycle"]

@@ -310,7 +310,7 @@ fn deleted_issues_are_refused_before_status_shortcuts_or_mutations() {
         let run = Cli::for_api(&api).run(&["issue", command, "ENG-7"]);
         run.failure()
             .stderr_has("ENG-7 was deleted")
-            .stderr_has("Restore it in Linear first");
+            .stderr_has("Restore it first with `linear issue unarchive ENG-");
         assert!(run.stdout.is_empty(), "{run}");
         assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
     }

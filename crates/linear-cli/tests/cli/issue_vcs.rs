@@ -2576,7 +2576,7 @@ fn deleted_issues_never_prepare_git_jj_or_pull_requests_even_when_already_starte
             let run = cli.run(&["issue", tool, command, "ENG-7"]);
             run.failure()
                 .stderr_has("ENG-7 was deleted on 2026-11-09")
-                .stderr_has("Restore it in Linear first");
+                .stderr_has("Restore it first with `linear issue unarchive ENG-");
             assert!(run.stdout.is_empty(), "{run}");
             assert!(cli.calls(tool).is_empty(), "{tool} ran for a deleted issue");
             assert_eq!(api.operations(), [operation]);
