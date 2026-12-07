@@ -50,10 +50,11 @@ impl Lifecycle {
     pub fn warn(self, ctx: &Ctx, identifier: &str) -> Result<()> {
         if let Some(description) = self.description(identifier) {
             let remedy = match self {
-                Self::Deleted(_) => {
-                    "; restore it with `linear issue unarchive` before working on it"
-                }
-                Self::Active | Self::Archived(_) => "",
+                Self::Deleted(_) => format!(
+                    "; restore it with {} before working on it",
+                    restore_command(identifier)
+                ),
+                Self::Active | Self::Archived(_) => String::new(),
             };
             ctx.eprint(format!("Warning: {description}{remedy}.\n"))?;
         }
@@ -74,8 +75,8 @@ impl Lifecycle {
                 .expect("deleted lifecycle has a description"),
         )
         .with_hint(format!(
-            "Restore it first with `linear issue unarchive {}`.",
-            single_line(identifier)
+            "Restore it first with {}.",
+            restore_command(identifier)
         ))
     }
 
@@ -93,13 +94,19 @@ impl Lifecycle {
                 )
                 .with_source(original),
             Self::Archived(_) => original.with_hint(format!(
-                "{}. To unarchive it, run `linear issue unarchive {}`.",
+                "{}. To unarchive it, run {}.",
                 self.description(issue)
                     .expect("archived lifecycle has a description"),
-                single_line(issue)
+                restore_command(issue)
             )),
         }
     }
+}
+
+/// The command that unarchives `identifier` or restores it from the trash,
+/// quoted for a hint.
+pub(super) fn restore_command(identifier: &str) -> String {
+    format!("`linear issue unarchive {}`", single_line(identifier))
 }
 
 pub(super) fn of(issue: &IssueLifecycle) -> Lifecycle {

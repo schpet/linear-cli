@@ -1444,8 +1444,9 @@ fn comment_list_warns_once_without_polluting_text_or_json() {
             args.push("--json");
         }
         let run = Cli::for_api(&api).run(&args);
-        run.success()
-            .stderr_has("Warning: ENG-7 was deleted (in trash)");
+        run.success().stderr_has(
+            "Warning: ENG-7 was deleted (in trash); restore it with `linear issue unarchive ENG-7` before working on it.\n",
+        );
         assert_eq!(run.stderr.matches("Warning:").count(), 1, "{run}");
         assert!(!run.stdout.contains("Warning:"), "{run}");
         if json_output {
