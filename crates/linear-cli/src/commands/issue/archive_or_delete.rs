@@ -38,14 +38,14 @@ pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
     };
     let client = ctx.client()?;
     let details = ctx.spin(true, single_details(client, &identifier))?;
-    if mode.leaves(details.archived) {
+    if mode.leaves(details.state) {
         let state = match mode {
-            Mode::Unarchive => "not archived",
+            Mode::Unarchive => "neither archived nor deleted",
             Mode::Archive | Mode::Delete => "already archived",
         };
         return ctx.print(format!("Issue \"{}\" is {state}.\n", details.name()));
     }
-    let (title, done) = mode.action(details.trashed);
+    let (title, done) = mode.action(details.state);
     let question = format!("{title} issue \"{}\"?", details.name());
     if !request.yes && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
@@ -127,8 +127,8 @@ impl Mode {
     /// The question and outcome verbs for one issue. Linear's
     /// `issueUnarchive` also takes an issue out of the trash, so that is
     /// worded as a restore.
-    const fn action(self, trashed: bool) -> (&'static str, &'static str) {
-        match (self, trashed) {
+    const fn action(self, state: State) -> (&'static str, &'static str) {
+        match (self, state.trashed) {
             (Self::Archive, _) => ("Archive", "Archived"),
             (Self::Unarchive, false) => ("Unarchive", "Unarchived"),
             (Self::Unarchive, true) => ("Restore", "Restored"),
@@ -136,15 +136,23 @@ impl Mode {
         }
     }
     /// Whether this mode changes nothing on an issue: archiving an archived
-    /// issue, or unarchiving one that is not archived. Linear reports success
-    /// for both, so they are answered without a request.
-    const fn leaves(self, archived: bool) -> bool {
+    /// issue, or unarchiving one that is neither archived nor in the trash.
+    /// Linear reports success for both, so they are answered without a request.
+    const fn leaves(self, state: State) -> bool {
         match self {
-            Self::Archive => archived,
-            Self::Unarchive => !archived,
+            Self::Archive => state.archived,
+            Self::Unarchive => !state.archived && !state.trashed,
             Self::Delete => false,
         }
     }
+}
+/// Whether an issue is archived and whether it is in the trash. Linear
+/// normally archives a deleted issue too, but `trashed` alone marks it as
+/// deleted, as `Lifecycle::of` reads it.
+#[derive(Clone, Copy)]
+struct State {
+    archived: bool,
+    trashed: bool,
 }
 enum ReferenceOutcome {
     Resolved(String),
@@ -171,8 +179,7 @@ impl Target {
 struct Details {
     identifier: String,
     title: String,
-    archived: bool,
-    trashed: bool,
+    state: State,
 }
 impl Details {
     fn name(&self) -> String {
@@ -189,8 +196,10 @@ async fn summary(client: &LinearClient, id: &str) -> Result<Option<Details>, Err
     Ok(data.issue.map(|issue| Details {
         identifier: issue.identifier,
         title: issue.title,
-        archived: issue.archived_at.is_some(),
-        trashed: issue.trashed == Some(true),
+        state: State {
+            archived: issue.archived_at.is_some(),
+            trashed: issue.trashed == Some(true),
+        },
     }))
 }
 async fn single_details(client: &LinearClient, id: &str) -> Result<Details, Error> {
@@ -228,10 +237,10 @@ async fn submit_single(client: &LinearClient, id: &str, mode: Mode) -> Result<()
     }
     Ok(())
 }
-/// A listed issue: its identifier, and whether it is archived.
+/// A listed issue: its identifier, and whether it is archived or in the trash.
 struct Listed {
     id: String,
-    archived: bool,
+    state: State,
 }
 
 async fn look_up_item(
@@ -247,10 +256,12 @@ async fn look_up_item(
     };
     match summary(client, &id).await {
         Ok(Some(details)) => Ok(Found {
-            name: match (mode, details.archived, details.trashed) {
+            name: match (mode, details.state.archived, details.state.trashed) {
                 (Mode::Archive, true, _) => format!("{} (already archived)", details.name()),
-                (Mode::Unarchive, false, _) => format!("{} (not archived)", details.name()),
-                (Mode::Unarchive, true, true) => format!("{} (in trash)", details.name()),
+                (Mode::Unarchive, false, false) => {
+                    format!("{} (not archived or deleted)", details.name())
+                }
+                (Mode::Unarchive, _, true) => format!("{} (in trash)", details.name()),
                 (Mode::Archive, false, _) | (Mode::Unarchive, true, false) | (Mode::Delete, ..) => {
                     details.name()
                 }
@@ -258,7 +269,7 @@ async fn look_up_item(
             original: target.original,
             item: Listed {
                 id,
-                archived: details.archived,
+                state: details.state,
             },
         }),
         Ok(None) => Err(not_found()),
@@ -269,7 +280,7 @@ async fn look_up_item(
 /// Archives, unarchives or deletes one looked-up issue; an issue the mode
 /// [leaves](Mode::leaves) as it is succeeds with no request.
 async fn apply_item(client: &LinearClient, found: Found<Listed>, mode: Mode) -> BulkResult {
-    if mode.leaves(found.item.archived) {
+    if mode.leaves(found.item.state) {
         return found.result(Ok(()));
     }
     let outcome = match mutate(client, &found.item.id, mode).await {

@@ -3220,13 +3220,13 @@ fn view_surfaces_lifecycle_without_replacing_workflow_state() {
             (
                 json!(true),
                 at.clone(),
-                "Deleted: 2026-11-09 (in trash; restore it in Linear to edit or comment)",
+                "Deleted: 2026-11-09 (in trash; restore it with `linear issue unarchive ENG-1` to edit or comment)",
                 "Started (deleted)",
             ),
             (
                 json!(true),
                 Value::Null,
-                "Deleted: In trash; restore it in Linear to edit or comment",
+                "Deleted: In trash; restore it with `linear issue unarchive ENG-1` to edit or comment",
                 "Started (deleted)",
             ),
             (

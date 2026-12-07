@@ -815,12 +815,93 @@ fn unarchive_of_an_issue_that_is_not_archived_is_a_no_op() {
     Cli::for_api(&api)
         .run(&["issue", "unarchive", "ENG-1", "--yes"])
         .success()
-        .stdout_has("not archived");
+        .stdout_has("Issue \"ENG-1: Old work\" is neither archived nor deleted.\n");
     assert!(
         api.requests()
             .iter()
             .all(|r| r.operation.as_deref() != Some("UnarchiveIssue"))
     );
+}
+
+/// Linear marks a deleted issue with `trashed`; an issue in the trash with no
+/// `archivedAt` is still restored, not reported as already active.
+#[test]
+fn unarchive_restores_a_trashed_issue_without_an_archive_date() {
+    let api = MockLinear::start();
+    api.on(
+        "GetIssueSummary",
+        unarchive_details(Value::Null, json!(true)),
+    )
+    .on(
+        "UnarchiveIssue",
+        json!({ "issueUnarchive": { "success": true } }),
+    );
+    Cli::for_api(&api)
+        .run(&["issue", "unarchive", "ENG-1", "--yes"])
+        .success()
+        .stdout_has("✓ Restored issue ENG-1: Old work\n");
+    assert_eq!(api.operations(), ["GetIssueSummary", "UnarchiveIssue"]);
+    assert_eq!(api.variables("UnarchiveIssue"), json!({ "id": "ENG-1" }));
+}
+
+#[test]
+fn unarchive_bulk_restores_trashed_issues_and_skips_active_ones() {
+    let api = MockLinear::start();
+    for (id, trashed, archived_at) in [
+        ("ENG-1", json!(true), json!("2026-01-01T00:00:00.000Z")),
+        ("ENG-2", json!(true), Value::Null),
+        ("ENG-3", json!(false), Value::Null),
+    ] {
+        api.on_variables(
+            "GetIssueSummary",
+            json!({ "id": id }),
+            json!({ "issue": { "identifier": id, "title": "t", "trashed": trashed, "archivedAt": archived_at } }),
+        );
+    }
+    for _ in 0..2 {
+        api.on(
+            "UnarchiveIssue",
+            json!({ "issueUnarchive": { "success": true } }),
+        );
+    }
+    let run = Cli::for_api(&api).run(&[
+        "issue",
+        "unarchive",
+        "--yes",
+        "--bulk",
+        "ENG-1",
+        "ENG-2",
+        "ENG-3",
+    ]);
+    run.success()
+        .stderr_has("ENG-1: t (in trash)")
+        .stderr_has("ENG-2: t (in trash)")
+        .stderr_has("ENG-3: t (not archived or deleted)");
+    let mut restored: Vec<Value> = api
+        .requests()
+        .into_iter()
+        .filter(|r| r.operation.as_deref() == Some("UnarchiveIssue"))
+        .map(|r| r.variables["id"].clone())
+        .collect();
+    restored.sort_by_key(|id| id.to_string());
+    assert_eq!(restored, [json!("ENG-1"), json!("ENG-2")]);
+}
+
+#[test]
+fn unarchive_reports_when_linear_does_not_unarchive() {
+    let api = MockLinear::start();
+    api.on(
+        "GetIssueSummary",
+        unarchive_details(json!("2026-01-01T00:00:00.000Z"), Value::Null),
+    )
+    .on(
+        "UnarchiveIssue",
+        json!({ "issueUnarchive": { "success": false } }),
+    );
+    let run = Cli::for_api(&api).run(&["issue", "unarchive", "ENG-1", "--yes"]);
+    run.failure()
+        .stderr_has("Failed to unarchive issue: Linear did not unarchive the issue");
+    assert!(run.stdout.is_empty(), "{run}");
 }
 
 #[test]
@@ -862,7 +943,8 @@ fn unarchive_bulk_unarchives_each_archived_issue() {
         "ENG-2",
         "ENG-3",
     ]);
-    run.success().stderr_has("ENG-3: t (not archived)");
+    run.success()
+        .stderr_has("ENG-3: t (not archived or deleted)");
     assert_eq!(
         run.stdout,
         "✓ Successfully unarchived 3 issues

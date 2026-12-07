@@ -68,8 +68,8 @@ fn create_pull_request(ctx: &Ctx, args: &IssuePullRequest) -> Result<()> {
             .ensure_not_deleted(&issue.identifier)
             .map_err(|error| {
                 error.with_hint(format!(
-                    "Restore it first with `linear issue unarchive {}`. No pull request was opened.",
-                    issue.identifier
+                    "Restore it first with {}. No pull request was opened.",
+                    super::lifecycle::restore_command(&issue.identifier)
                 ))
             })?;
         lifecycle.warn(ctx, &issue.identifier)?;
