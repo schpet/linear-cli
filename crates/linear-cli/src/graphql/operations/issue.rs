@@ -27,6 +27,7 @@ pub struct GetIssueSummary {
 pub struct IssueSummary {
     pub identifier: String,
     pub title: String,
+    pub trashed: Option<bool>,
     pub archived_at: Option<DateTime>,
 }
 
@@ -50,6 +51,17 @@ pub struct ArchiveIssue {
 pub struct DeleteIssue {
     #[arguments(id: $id)]
     pub issue_delete: SuccessPayload,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Mutation",
+    variables = "IdVariables"
+)]
+pub struct UnarchiveIssue {
+    #[arguments(id: $id)]
+    pub issue_unarchive: SuccessPayload,
 }
 
 #[derive(cynic::QueryFragment, Clone, Debug)]

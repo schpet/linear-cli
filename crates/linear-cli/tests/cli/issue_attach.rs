@@ -721,7 +721,7 @@ fn rejected_relations_identify_either_deleted_endpoint() {
             let run = Cli::for_api(&api).run(&args);
             run.not_found()
                 .stderr_has(&format!("{deleted} was deleted (in trash)"))
-                .stderr_has("Restore it in Linear first");
+                .stderr_has("Restore it first with `linear issue unarchive ENG-");
             assert!(run.stdout.is_empty(), "{run}");
             assert_eq!(
                 api.operations()

@@ -1,4 +1,5 @@
-//! `issue create`, `issue update`, `issue archive` and `issue delete`.
+//! `issue create`, `issue update`, `issue archive`, `issue unarchive` and
+//! `issue delete`.
 use serde_json::{Value, json};
 
 use crate::support::{Cli, MockLinear, Run};
@@ -679,7 +680,7 @@ fn update_of_a_missing_issue_names_it_and_prints_nothing_first() {
 }
 
 fn archive_details(archived_at: Value) -> Value {
-    json!({ "issue": { "identifier": "ENG-1", "title": "Old work", "archivedAt": archived_at } })
+    json!({ "issue": { "identifier": "ENG-1", "title": "Old work", "trashed": null, "archivedAt": archived_at } })
 }
 
 #[test]
@@ -731,7 +732,7 @@ fn archive_bulk_archives_each_issue() {
     for id in ["ENG-1", "ENG-2"] {
         api.on(
             "GetIssueSummary",
-            json!({ "issue": { "identifier": id, "title": "t", "archivedAt": null } }),
+            json!({ "issue": { "identifier": id, "title": "t", "trashed": null, "archivedAt": null } }),
         )
         .on(
             "ArchiveIssue",
@@ -752,12 +753,137 @@ fn archive_bulk_archives_each_issue() {
     assert_eq!(archived, [json!("ENG-1"), json!("ENG-2")]);
 }
 
+fn unarchive_details(archived_at: Value, trashed: Value) -> Value {
+    json!({ "issue": {
+        "identifier": "ENG-1",
+        "title": "Old work",
+        "trashed": trashed,
+        "archivedAt": archived_at,
+    } })
+}
+
+#[test]
+fn unarchive_with_confirm() {
+    let api = MockLinear::start();
+    api.on(
+        "GetIssueSummary",
+        unarchive_details(json!("2026-01-01T00:00:00.000Z"), Value::Null),
+    )
+    .on(
+        "UnarchiveIssue",
+        json!({ "issueUnarchive": { "success": true } }),
+    );
+    Cli::for_api(&api)
+        .run(&["issue", "unarchive", "ENG-1", "-y"])
+        .success()
+        .stdout_has(
+            "✓ Unarchived issue ENG-1: Old work
+",
+        );
+    assert_eq!(api.variables("GetIssueSummary"), json!({ "id": "ENG-1" }));
+    assert_eq!(api.variables("UnarchiveIssue"), json!({ "id": "ENG-1" }));
+}
+
+#[test]
+fn unarchive_restores_an_issue_from_the_trash() {
+    let api = MockLinear::start();
+    api.on(
+        "GetIssueSummary",
+        unarchive_details(json!("2026-01-01T00:00:00.000Z"), json!(true)),
+    )
+    .on(
+        "UnarchiveIssue",
+        json!({ "issueUnarchive": { "success": true } }),
+    );
+    Cli::for_api(&api)
+        .run(&["issue", "unarchive", "ENG-1", "--yes"])
+        .success()
+        .stdout_has(
+            "✓ Restored issue ENG-1: Old work
+",
+        );
+    assert_eq!(api.variables("UnarchiveIssue"), json!({ "id": "ENG-1" }));
+}
+
+#[test]
+fn unarchive_of_an_issue_that_is_not_archived_is_a_no_op() {
+    let api = MockLinear::start();
+    api.on(
+        "GetIssueSummary",
+        unarchive_details(Value::Null, Value::Null),
+    );
+    Cli::for_api(&api)
+        .run(&["issue", "unarchive", "ENG-1", "--yes"])
+        .success()
+        .stdout_has("not archived");
+    assert!(
+        api.requests()
+            .iter()
+            .all(|r| r.operation.as_deref() != Some("UnarchiveIssue"))
+    );
+}
+
+#[test]
+fn unarchive_without_confirmation_or_terminal_fails_before_any_request() {
+    let api = MockLinear::start();
+    Cli::for_api(&api)
+        .run(&["issue", "unarchive", "ENG-1"])
+        .usage_error()
+        .stderr_has("--yes");
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn unarchive_bulk_unarchives_each_archived_issue() {
+    let api = MockLinear::start();
+    for (id, archived_at) in [
+        ("ENG-1", json!("2026-01-01T00:00:00.000Z")),
+        ("ENG-2", json!("2026-01-01T00:00:00.000Z")),
+        ("ENG-3", Value::Null),
+    ] {
+        api.on_variables(
+            "GetIssueSummary",
+            json!({ "id": id }),
+            json!({ "issue": { "identifier": id, "title": "t", "trashed": null, "archivedAt": archived_at } }),
+        );
+    }
+    for _ in 0..2 {
+        api.on(
+            "UnarchiveIssue",
+            json!({ "issueUnarchive": { "success": true } }),
+        );
+    }
+    let run = Cli::for_api(&api).run(&[
+        "issue",
+        "unarchive",
+        "--yes",
+        "--bulk",
+        "ENG-1",
+        "ENG-2",
+        "ENG-3",
+    ]);
+    run.success().stderr_has("ENG-3: t (not archived)");
+    assert_eq!(
+        run.stdout,
+        "✓ Successfully unarchived 3 issues
+"
+    );
+    let mut unarchived: Vec<Value> = api
+        .requests()
+        .into_iter()
+        .filter(|r| r.operation.as_deref() == Some("UnarchiveIssue"))
+        .map(|r| r.variables["id"].clone())
+        .collect();
+    unarchived.sort_by_key(|id| id.to_string());
+    assert_eq!(unarchived, [json!("ENG-1"), json!("ENG-2")]);
+}
+
 #[test]
 fn delete_with_confirm() {
     let api = MockLinear::start();
     api.on(
         "GetIssueSummary",
-        json!({ "issue": { "identifier": "ENG-3", "title": "Mistake", "archivedAt": null } }),
+        json!({ "issue": { "identifier": "ENG-3", "title": "Mistake", "trashed": null, "archivedAt": null } }),
     )
     .on(
         "DeleteIssue",
@@ -809,7 +935,7 @@ fn delete_bulk_reads_identifiers_from_a_file() {
     for id in ["ENG-5", "ENG-6"] {
         api.on(
             "GetIssueSummary",
-            json!({ "issue": { "identifier": id, "title": "t", "archivedAt": null } }),
+            json!({ "issue": { "identifier": id, "title": "t", "trashed": null, "archivedAt": null } }),
         )
         .on("DeleteIssue", json!({ "issueDelete": { "success": true } }));
     }
@@ -833,7 +959,7 @@ fn archive_bulk_reports_unusable_references_and_archives_the_rest() {
     let api = MockLinear::start();
     api.on(
         "GetIssueSummary",
-        json!({ "issue": { "identifier": "ENG-1", "title": "t", "archivedAt": null } }),
+        json!({ "issue": { "identifier": "ENG-1", "title": "t", "trashed": null, "archivedAt": null } }),
     )
     .on(
         "ArchiveIssue",
@@ -1390,7 +1516,7 @@ fn bulk_delete_lists_what_it_found_and_skips_before_asking() {
     let api = MockLinear::start();
     api.on(
         "GetIssueSummary",
-        json!({ "issue": { "identifier": "ENG-1", "title": "Fix login", "archivedAt": null } }),
+        json!({ "issue": { "identifier": "ENG-1", "title": "Fix login", "trashed": null, "archivedAt": null } }),
     )
     .on("DeleteIssue", json!({ "issueDelete": { "success": true } }));
     let run = Cli::for_api(&api).run_tty(
@@ -1409,7 +1535,7 @@ fn bulk_delete_lists_what_it_found_and_skips_before_asking() {
 }
 
 fn summary(id: &str) -> Value {
-    json!({ "issue": { "identifier": id, "title": "t", "archivedAt": null } })
+    json!({ "issue": { "identifier": id, "title": "t", "trashed": null, "archivedAt": null } })
 }
 
 #[test]
@@ -1701,7 +1827,7 @@ fn update_explains_a_deleted_issue_without_retrying_the_mutation() {
     let run = Cli::for_api(&api).run(&["issue", "update", "ENG-1", "-t", "New title"]);
     run.not_found()
         .stderr_has("ENG-1 was deleted on 2026-11-09")
-        .stderr_has("Restore it in Linear first");
+        .stderr_has("Restore it first with `linear issue unarchive ENG-");
     assert!(run.stdout.is_empty(), "{run}");
     assert_eq!(api.operations(), ["UpdateIssue", "GetIssueLifecycle"]);
 }

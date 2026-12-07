@@ -1,5 +1,5 @@
-//! What `issue archive` and `issue delete` share: one issue or a bulk list,
-//! confirmed unless `--yes` is given.
+//! What `issue archive`, `issue unarchive` and `issue delete` share: one
+//! issue or a bulk list, confirmed unless `--yes` is given.
 use crate::cli::values::IssueRef;
 use crate::client::{LinearClient, RequestError};
 use crate::graphql::operations::common::IdVariables;
@@ -32,24 +32,26 @@ pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
         Error::invalid("Issue ID required").with_hint("Pass an issue ID, or several after --bulk.")
     })?;
     let identifier = match mode {
-        Mode::Archive => super::require(ctx, input)?,
+        Mode::Archive | Mode::Unarchive => super::require(ctx, input)?,
         Mode::Delete => super::resolve(ctx, input)?
             .ok_or_else(|| Error::not_found("Issue", &input.to_string()))?,
     };
     let client = ctx.client()?;
     let details = ctx.spin(true, single_details(client, &identifier))?;
-    if mode == Mode::Archive && details.archived {
-        return ctx.print(format!(
-            "Issue \"{}\" is already archived.\n",
-            details.name()
-        ));
+    if mode.leaves(details.archived) {
+        let state = match mode {
+            Mode::Unarchive => "not archived",
+            Mode::Archive | Mode::Delete => "already archived",
+        };
+        return ctx.print(format!("Issue \"{}\" is {state}.\n", details.name()));
     }
-    let question = format!("{} issue \"{}\"?", mode.title(), details.name());
+    let (title, done) = mode.action(details.trashed);
+    let question = format!("{title} issue \"{}\"?", details.name());
     if !request.yes && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
     ctx.spin(true, submit_single(client, &identifier, mode))?;
-    ctx.print(outcome::done(mode.done(), "issue", &details.name(), None))
+    ctx.print(outcome::done(done, "issue", &details.name(), None))
 }
 
 fn run_bulk(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
@@ -76,7 +78,7 @@ fn run_bulk(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
         .map(|id| Target::prepare(id, team.as_deref(), &scope))
         .collect();
     let client = ctx.client()?;
-    let (found, missing) = bulk::look_up(ctx, targets, |target| look_up_item(client, target));
+    let (found, missing) = bulk::look_up(ctx, targets, |target| look_up_item(client, target, mode));
     let verb = Verb {
         present: mode.verb(),
         past: mode.past(),
@@ -97,31 +99,50 @@ fn run_bulk(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Archive,
+    Unarchive,
     Delete,
 }
 impl Mode {
     const fn verb(self) -> &'static str {
         match self {
             Self::Archive => "archive",
+            Self::Unarchive => "unarchive",
             Self::Delete => "delete",
         }
     }
     const fn past(self) -> &'static str {
         match self {
             Self::Archive => "archived",
+            Self::Unarchive => "unarchived",
             Self::Delete => "deleted",
         }
     }
     const fn title(self) -> &'static str {
         match self {
             Self::Archive => "Archive",
+            Self::Unarchive => "Unarchive",
             Self::Delete => "Delete",
         }
     }
-    const fn done(self) -> &'static str {
+    /// The question and outcome verbs for one issue. Linear's
+    /// `issueUnarchive` also takes an issue out of the trash, so that is
+    /// worded as a restore.
+    const fn action(self, trashed: bool) -> (&'static str, &'static str) {
+        match (self, trashed) {
+            (Self::Archive, _) => ("Archive", "Archived"),
+            (Self::Unarchive, false) => ("Unarchive", "Unarchived"),
+            (Self::Unarchive, true) => ("Restore", "Restored"),
+            (Self::Delete, _) => ("Delete", "Deleted"),
+        }
+    }
+    /// Whether this mode changes nothing on an issue: archiving an archived
+    /// issue, or unarchiving one that is not archived. Linear reports success
+    /// for both, so they are answered without a request.
+    const fn leaves(self, archived: bool) -> bool {
         match self {
-            Self::Archive => "Archived",
-            Self::Delete => "Deleted",
+            Self::Archive => archived,
+            Self::Unarchive => !archived,
+            Self::Delete => false,
         }
     }
 }
@@ -151,13 +172,14 @@ struct Details {
     identifier: String,
     title: String,
     archived: bool,
+    trashed: bool,
 }
 impl Details {
     fn name(&self) -> String {
         format!("{}: {}", self.identifier, self.title)
     }
 }
-/// The issue's identifier, title and archive state; `None` when it does not exist.
+/// The issue's identifier, title, archive and trash state; `None` when it does not exist.
 async fn summary(client: &LinearClient, id: &str) -> Result<Option<Details>, Error> {
     let data: GetIssueSummary = match client.query(IdVariables { id: id.to_owned() }).await {
         Ok(data) => data,
@@ -168,6 +190,7 @@ async fn summary(client: &LinearClient, id: &str) -> Result<Option<Details>, Err
         identifier: issue.identifier,
         title: issue.title,
         archived: issue.archived_at.is_some(),
+        trashed: issue.trashed == Some(true),
     }))
 }
 async fn single_details(client: &LinearClient, id: &str) -> Result<Details, Error> {
@@ -175,13 +198,17 @@ async fn single_details(client: &LinearClient, id: &str) -> Result<Details, Erro
         .await?
         .ok_or_else(|| Error::not_found("Issue", id))
 }
-/// Archives or deletes issue `id`; `true` when Linear reports success.
+/// Archives, unarchives or deletes issue `id`; `true` when Linear reports success.
 async fn mutate(client: &LinearClient, id: &str, mode: Mode) -> Result<bool, RequestError> {
     let variables = IdVariables { id: id.to_owned() };
     Ok(match mode {
         Mode::Archive => {
             let data: ArchiveIssue = client.mutate(variables).await?;
             data.issue_archive.success
+        }
+        Mode::Unarchive => {
+            let data: UnarchiveIssue = client.mutate(variables).await?;
+            data.issue_unarchive.success
         }
         Mode::Delete => {
             let data: DeleteIssue = client.mutate(variables).await?;
@@ -201,13 +228,17 @@ async fn submit_single(client: &LinearClient, id: &str, mode: Mode) -> Result<()
     }
     Ok(())
 }
-/// A listed issue: its identifier, and whether it is already archived.
+/// A listed issue: its identifier, and whether it is archived.
 struct Listed {
     id: String,
     archived: bool,
 }
 
-async fn look_up_item(client: &LinearClient, target: Target) -> Result<Found<Listed>, Skipped> {
+async fn look_up_item(
+    client: &LinearClient,
+    target: Target,
+    mode: Mode,
+) -> Result<Found<Listed>, Skipped> {
     let not_found = || Skipped::not_found(target.original.clone(), "Issue");
     let id = match target.reference {
         ReferenceOutcome::Resolved(id) => id,
@@ -216,10 +247,13 @@ async fn look_up_item(client: &LinearClient, target: Target) -> Result<Found<Lis
     };
     match summary(client, &id).await {
         Ok(Some(details)) => Ok(Found {
-            name: if details.archived {
-                format!("{} (already archived)", details.name())
-            } else {
-                details.name()
+            name: match (mode, details.archived, details.trashed) {
+                (Mode::Archive, true, _) => format!("{} (already archived)", details.name()),
+                (Mode::Unarchive, false, _) => format!("{} (not archived)", details.name()),
+                (Mode::Unarchive, true, true) => format!("{} (in trash)", details.name()),
+                (Mode::Archive, false, _) | (Mode::Unarchive, true, false) | (Mode::Delete, ..) => {
+                    details.name()
+                }
             },
             original: target.original,
             item: Listed {
@@ -232,10 +266,10 @@ async fn look_up_item(client: &LinearClient, target: Target) -> Result<Found<Lis
     }
 }
 
-/// Archives or deletes one looked-up issue; archiving an archived issue
-/// changes nothing and succeeds.
+/// Archives, unarchives or deletes one looked-up issue; an issue the mode
+/// [leaves](Mode::leaves) as it is succeeds with no request.
 async fn apply_item(client: &LinearClient, found: Found<Listed>, mode: Mode) -> BulkResult {
-    if mode == Mode::Archive && found.item.archived {
+    if mode.leaves(found.item.archived) {
         return found.result(Ok(()));
     }
     let outcome = match mutate(client, &found.item.id, mode).await {
