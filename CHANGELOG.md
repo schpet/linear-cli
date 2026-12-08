@@ -2,11 +2,13 @@
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-08
+
 ### Added
 
-- `auth login` can log in with OAuth instead of an API key: it asks which (API key stays the default), or `--oauth` picks OAuth directly. you approve the CLI on Linear's consent page in your browser and the login is stored like an API key, in the system keyring unless you pass `--plaintext`; the access token renews itself, and a login unused for 30 days expires. on a remote machine (SSH, a VM, a container) it prints the link instead of opening a browser: approve on your own computer, then paste the address the browser lands on, or forward port 47653 with `ssh -L` and skip the paste. `auth login --oauth --no-browser` prints the link anywhere. parallel `linear` processes share one renewal through a lock next to the credentials file. `auth logout` revokes an OAuth login at Linear and keeps it when Linear cannot be reached to revoke it (`--local-only` forgets it without revoking), a new login (API key or OAuth) that replaces an OAuth login revokes it, `auth token --header` prints a complete `Authorization` header for either kind of login, and `auth list` and `auth whoami` show which kind each workspace uses. OAuth logins are only sent to Linear: `api.linear.app`, and `uploads.linear.app` for private images and attachments. workspaces that cannot use the CLI's OAuth app can register their own and set `LINEAR_OAUTH_CLIENT_ID`. a credentials file holding an OAuth login cannot be read by earlier 4.0.0 alphas, which stop with "invalid credentials file"; 2.x ignores the OAuth logins and drops them from the file when it changes logins, so don't change logins with 2.x on the same file ([#213](https://github.com/schpet/linear-cli/issues/213))
-- `issue unarchive` unarchives an issue, or restores a deleted issue that is still in the trash. Like `issue archive`, it asks first unless `--yes` is passed, and takes several issues with `--bulk`, `--bulk-file` or `--bulk-stdin`. An issue that is neither archived nor deleted is left as it is. Errors about archived or deleted issues, warnings about deleted ones, and the deleted line in `issue view` name the command instead of sending you to Linear's app.
-- `issue view` shows a `Blocked by:` line under the state for each unfinished issue blocking it, using the same rule as the blocked column in `issue mine` and `issue query`, and a `Blocks:` line for each unfinished issue it blocks. `issue view --json` includes the issue's `relations` and `inverseRelations`, and its `state` gains its workflow `type`. Custom issue view templates can use `display.blocked_by` and `display.blocks`.
+- `auth login --oauth` logs in through Linear's OAuth consent page instead of an API key; the token renews itself, and `auth logout` revokes it. On remote machines it prints a link to approve on your own computer ([#213](https://github.com/schpet/linear-cli/issues/213))
+- `issue unarchive` unarchives an issue or restores a deleted one from the trash ([#324](https://github.com/schpet/linear-cli/pull/324); thanks @christopher-buss)
+- `issue view` shows `Blocked by:` and `Blocks:` lines for unfinished related issues, and `--json` includes the issue's relations
 
 ## [4.0.0] - 2026-11-30
 
@@ -930,10 +932,12 @@ Every `--json` output follows one rule. Lists are a JSON array of entities, with
 - adds a -t, --title flag to the `issue pr` command, allowing you to provide a PR title that is different than linear's issue title
 - allows linear issue identifiers to be passed in as arguments to the issue commands as an alternative to parsing the branch name, e.g. `linear issue show ABC-123`
 
+[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/schpet/linear-cli/compare/v4.0.0...v4.1.0
+[4.0.0]: https://github.com/schpet/linear-cli/compare/v3.1.0...v4.0.0
+[4.0.0-alpha.5]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.4...v4.0.0-alpha.5
 [4.0.0-alpha.4]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.3...v4.0.0-alpha.4
 [4.0.0-alpha.3]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.2...v4.0.0-alpha.3
-[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.0.0...HEAD
-[4.0.0]: https://github.com/schpet/linear-cli/compare/v3.1.0...v4.0.0
 [3.1.0]: https://github.com/schpet/linear-cli/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/schpet/linear-cli/compare/v2.6.0...v3.0.0
 [2.6.0]: https://github.com/schpet/linear-cli/compare/v2.5.0...v2.6.0
