@@ -9,7 +9,7 @@ use crate::platform::terminal_text::single_line;
 use crate::refs::IssueReference;
 use crate::templates::markdown::{push_markdown_label, push_markdown_link};
 use crate::templates::{
-    DisplayText, TemplateConfig, ViewMarkdown, ViewPart, ViewSection, ViewSectionKind,
+    DisplayText, TemplateConfig, ViewDocument, ViewMarkdown, ViewPart, ViewSection, ViewSectionKind,
 };
 use crate::{
     cli::issue::IssueView,
@@ -178,9 +178,10 @@ fn render(
         body,
         sections: Value::from_dyn_object(Arc::clone(&sections)),
     };
-    let parts = issue_ids
-        .templates
-        .render_view(&context, issue_ids.styled)?;
+    let parts =
+        issue_ids
+            .templates
+            .render_view(ViewDocument::Issue, &context, issue_ids.styled, now, 0)?;
     if !ctx.stdout_tty() {
         let mut markdown = String::new();
         for part in &parts {
@@ -1088,7 +1089,7 @@ fn terminal(parts: &[ViewPart], sections: &Sections, options: &RenderOptions) ->
     out
 }
 
-fn append_terminal_part(out: &mut String, rendered: &str) {
+pub(super) fn append_terminal_part(out: &mut String, rendered: &str) {
     if rendered.is_empty() {
         return;
     }

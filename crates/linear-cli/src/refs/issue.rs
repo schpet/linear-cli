@@ -25,6 +25,19 @@ impl<'a> IssueReference<'a> {
             workspace_url_key,
         }
     }
+
+    /// The web URL of another issue in this issue's workspace, for an
+    /// identifier Linear sent without one. `None` when the workspace is
+    /// unknown or either part is not plain enough to put in a URL path.
+    pub fn related_url(&self, identifier: &str) -> Option<String> {
+        let workspace = self.workspace_url_key.as_deref()?;
+        let plain_workspace = !workspace.is_empty()
+            && workspace
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+        let identifier = issue_identifier(identifier)?;
+        plain_workspace.then(|| format!("https://linear.app/{workspace}/issue/{identifier}"))
+    }
 }
 
 /// The normalized identifier, or `None` when the input names no issue.

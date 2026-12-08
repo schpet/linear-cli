@@ -14,6 +14,7 @@ mod harness;
 mod initiative;
 mod issue_attach;
 mod issue_comment;
+mod issue_history;
 mod issue_read;
 mod issue_status;
 mod issue_vcs;

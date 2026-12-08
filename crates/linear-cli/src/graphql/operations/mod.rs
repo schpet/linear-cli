@@ -9,6 +9,7 @@ pub mod cycle;
 pub mod document;
 pub mod initiative;
 pub mod issue;
+pub mod issue_history;
 pub mod issue_read;
 pub mod label;
 pub mod milestone;

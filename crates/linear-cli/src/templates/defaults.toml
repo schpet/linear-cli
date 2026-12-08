@@ -66,6 +66,123 @@ issue_view_footer = '''
 {% set footer %}View this issue on Linear: {% if issue.url %}{{ hyperlink(issue.url, issue.url) }}{% endif %}{% endset -%}
 {{ label("footer", footer) }}{% endblock %}'''
 
+issue_history = '''
+{% block content -%}
+# {{ format_issue_id(issue) }}: {{ issue.title }}
+{% for event in events %}{% set day = event.createdAt | datetime("date") %}{% if loop.changed(day) %}
+## {{ day }}
+
+{% endif %}{% include "issue_history_entry" %}
+{% endfor %}{% if terminal %}
+{% set footer %}View this issue on Linear: {{ link_or_text(issue.url, issue.url or issue.identifier) }}{% endset -%}
+{{ label("footer", footer) }}{% endif %}{% endblock %}'''
+
+issue_history_entry = '''
+{%- block content -%}
+- {{ event.createdAt | datetime("time") }} {% with person = event.actor %}{% include "issue_history_person" %}{% endwith %}
+{%- if event.kind == "created" %} created the issue
+{%- elif event.kind == "comment" %} {{ link_or_text(event.comment.url, "replied" if event.comment.parent else "commented") }}
+{%- set text = event.comment.body | excerpt %}{% if text %}: “{{ text }}”{% endif %}
+{%- elif event.kind == "thread_resolved" %} resolved {{ link_or_text(event.comment.url, "a thread") }}
+{%- set text = event.comment.body | excerpt(60) %}{% if text %} (“{{ text }}”){% endif %}
+{%- elif event.changes | length == 1 %}{% for change in event.changes %} {% include "issue_history_change" %}{% endfor %}
+{%- else %}:{% for change in event.changes %}
+  - {% include "issue_history_change" %}{% endfor %}
+{%- endif %}
+{%- endblock -%}'''
+
+issue_history_change = '''
+{%- block content -%}
+{%- macro value(field, v, id) -%}
+  {%- if v == none -%}{% if id != none %}(unavailable){% else %}none{% endif %}
+  {%- elif field == "state" -%}**{{ v.name }}**
+  {%- elif field in ["assignee", "delegate"] -%}{% with person = v %}{% include "issue_history_person" %}{% endwith %}
+  {%- elif field == "priority" -%}{{ ["No priority", "Urgent", "High", "Medium", "Low"][v] if v < 5 else v }}
+  {%- elif field == "project" -%}{{ format_project_name(v) }}
+  {%- elif field == "parent" -%}{{ format_issue_id(v) }}
+  {%- elif field == "cycle" -%}cycle {{ v.number }}{% if v.name %} ({{ v.name }}){% endif %}
+  {%- elif field == "milestone" -%}{{ v.name }}
+  {%- elif field == "team" -%}{{ v.key }}
+  {%- elif field == "title" -%}“{{ v }}”
+  {%- elif field in ["sla_started_at", "sla_breaches_at"] -%}{{ v | datetime("datetime") }}
+  {%- elif field == "sla_breached" -%}{{ "breached" if v else "not breached" }}
+  {%- else -%}{{ v }}
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro names(items) -%}
+  {%- for item in items -%}{% if not loop.first %}, {% endif %}{% if item.name == none %}an unavailable item{% else %}**{{ link_or_text(item.url, item.name) }}**{% endif %}{%- endfor -%}
+{%- endmacro -%}
+{%- if change.type == "transition" -%}
+  {%- set field = change.field -%}
+  {%- set had = change.from != none or change.from_id != none -%}
+  {%- set has = change.to != none or change.to_id != none -%}
+  {%- set from = value(field, change.from, change.from_id) -%}
+  {%- set to = value(field, change.to, change.to_id) -%}
+  {%- if field == "assignee" -%}
+    {%- if had and has %}reassigned the issue from {{ from }} to {{ to }}{% elif has %}assigned the issue to {{ to }}{% else %}unassigned {{ from }}{% endif %}
+  {%- elif field == "delegate" -%}
+    {%- if had and has %}changed the delegate from {{ from }} to {{ to }}{% elif has %}delegated the issue to {{ to }}{% else %}removed the delegate {{ from }}{% endif %}
+  {%- elif field == "parent" -%}
+    {%- if had and has %}moved the issue from parent {{ from }} to {{ to }}{% elif has %}made the issue a sub-issue of {{ to }}{% else %}removed the issue from parent {{ from }}{% endif %}
+  {%- elif field == "project" -%}
+    {%- if had and has %}moved the issue from project {{ from }} to {{ to }}{% elif has %}added the issue to project {{ to }}{% else %}removed the issue from project {{ from }}{% endif %}
+  {%- elif field == "cycle" -%}
+    {%- if had and has %}moved the issue from {{ from }} to {{ to }}{% elif has %}added the issue to {{ to }}{% else %}removed the issue from {{ from }}{% endif %}
+  {%- elif field == "title" -%}
+    {%- if had %}renamed the issue from {{ from }} to {{ to }}{% else %}titled the issue {{ to }}{% endif %}
+  {%- else -%}
+    {%- set field_names = {"state": "status", "priority": "priority", "estimate": "estimate", "due_date": "due date", "milestone": "milestone", "team": "team", "sla_type": "SLA", "sla_started_at": "SLA start", "sla_breaches_at": "SLA deadline", "sla_breached": "SLA breach"} -%}
+    {%- set name = field_names[field] if field in field_names else field -%}
+    {%- if had and has %}changed the {{ name }} from {{ from }} to {{ to }}{% elif has %}set the {{ name }} to {{ to }}{% else %}removed the {{ name }} {{ from }}{% endif %}
+  {%- endif -%}
+  {%- if change.automatic %} automatically{% endif -%}
+{%- elif change.type in ["labels", "releases"] -%}
+  {%- set noun = "label" if change.type == "labels" else "release" -%}
+  {%- if change.added %}added the {{ noun }}{% if change.added | length > 1 %}s{% endif %} {{ names(change.added) }}{% endif -%}
+  {%- if change.added and change.removed %} and {% endif -%}
+  {%- if change.removed %}removed the {{ noun }}{% if change.removed | length > 1 %}s{% endif %} {{ names(change.removed) }}{% endif -%}
+{%- elif change.type == "relation" -%}
+  {%- set other = format_issue_id(change.issue) -%}
+  {%- set side = change.action ~ " " ~ change.relation -%}
+  {%- if side == "added blocks" %}marked the issue as blocking {{ other }}
+  {%- elif side == "added blocked_by" %}marked the issue as blocked by {{ other }}
+  {%- elif side == "added related" %}related the issue to {{ other }}
+  {%- elif side == "added duplicate_of" %}marked the issue as a duplicate of {{ other }}
+  {%- elif side == "added duplicated_by" %}marked {{ other }} as a duplicate of the issue
+  {%- elif side == "removed blocks" %}unmarked the issue as blocking {{ other }}
+  {%- elif side == "removed blocked_by" %}unmarked the issue as blocked by {{ other }}
+  {%- elif side == "removed related" %}removed the relation to {{ other }}
+  {%- elif side == "removed duplicate_of" %}unmarked the issue as a duplicate of {{ other }}
+  {%- elif side == "removed duplicated_by" %}unmarked {{ other }} as a duplicate of the issue
+  {%- elif side == "resolved blocks" %}unblocked {{ other }}
+  {%- elif side == "resolved blocked_by" %}cleared the block by {{ other }}
+  {%- elif side == "reopened blocks" %}blocked {{ other }} again
+  {%- elif side == "reopened blocked_by" %}restored the block by {{ other }}
+  {%- else %}changed a relation ({{ change.code }}) with {{ other }}
+  {%- endif -%}
+{%- elif change.type == "attachment" -%}
+  {%- if change.attachment == none %}changed an attachment that is no longer available{% else %}linked {{ link_or_text(change.attachment.url, change.attachment.title) }}{% if change.attachment.sourceType %} ({{ change.attachment.sourceType }}){% endif %}{% endif -%}
+{%- elif change.type == "description" -%}updated the description
+  {%- for person in change.editors if person.id != event.actor.id -%}
+    {{ " with " if loop.first else (" and " if loop.last else ", ") }}{% include "issue_history_person" %}
+  {%- endfor -%}
+{%- elif change.type == "archived" -%}{{ "archived" if change.archived else "unarchived" }} the issue{% if change.automatic %} automatically{% endif %}
+{%- elif change.type == "trashed" -%}{{ "deleted the issue" if change.trashed else "restored the issue from the trash" }}
+{%- elif change.type == "auto_closed" -%}closed the issue automatically
+{%- elif change.type == "converted_to_project" -%}converted the issue to {% if change.project == none %}a project that is no longer available{% else %}project {{ format_project_name(change.project) }}{% endif %}
+{%- elif change.type == "other" -%}updated the issue{% if change.keys %} ({{ change.keys | join(", ") }}){% endif %}
+{%- else -%}{{ fail("unknown history change type " ~ change.type) }}
+{%- endif -%}
+{%- endblock -%}'''
+
+issue_history_person = '''
+{%- block content -%}
+{%- if person.kind == "user" -%}{{ link_or_text(person.url, "@" ~ person.name) }}
+{%- elif person.kind == "unknown" -%}Someone
+{%- else -%}{{ person.name }}{% if person.on_behalf_of %} (for {{ person.on_behalf_of }}){% endif %}
+{%- endif -%}
+{%- endblock -%}'''
+
 guide = '''
 {% block content -%}
 {% include "guide_intro" -%}
@@ -221,9 +338,9 @@ Under the state, the view lists unfinished issues it is `Blocked by:` and
 `Blocks:`. JSON has all relations: `inverseRelations` (other side `issue`) and
 `relations` (`relatedIssue`). A `blocks` relation is current while the blocking
 issue's `state.type` is neither `completed` nor `canceled`.
-The human-readable view uses `issue_view`. With experimental templates enabled,
-customize its heading, metadata, description, footer, or the entire layout.
-Inspect the shipped view with `linear config get templates.issue_view --defaults`.
+`issue history` is the timeline: creation, changes and comments, oldest first.
+Experimental templates can override `issue_view` and `issue_history`; inspect
+one with `linear config get templates.issue_view --defaults`.
 
 {% endblock %}'''
 
@@ -524,8 +641,8 @@ guide_help_notes = '''
 {% block content -%}
 ## Things help does not make obvious
 
-- `--no-pager` exists only on `issue mine`, `issue query`, `issue view` and
-  `project view`. Other commands reject it.
+- `--no-pager` exists only on `issue mine`, `issue query`, `issue view`,
+  `issue history` and `project view`. Other commands reject it.
 {% endblock %}'''
 
 skill_api = '''

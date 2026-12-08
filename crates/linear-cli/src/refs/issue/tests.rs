@@ -56,3 +56,27 @@ fn identifiers_numbers_and_urls_become_references() {
         .expect_err("workspace before kind");
     assert!(error.message().contains("this is the \"acme\" workspace"));
 }
+
+#[test]
+fn related_issues_link_into_the_same_workspace() {
+    let issue = IssueReference::new(
+        "DEMO-42",
+        Some("https://linear.app/acme/issue/DEMO-42/example"),
+    );
+    assert_eq!(
+        issue.related_url("demo-7").as_deref(),
+        Some("https://linear.app/acme/issue/DEMO-7")
+    );
+    for identifier in ["DEMO", "DEMO-0", "DEMO-7/../x", "DE MO-7", ""] {
+        assert_eq!(issue.related_url(identifier), None, "{identifier}");
+    }
+    assert_eq!(
+        IssueReference::new("DEMO-42", None).related_url("DEMO-7"),
+        None
+    );
+    let encoded = IssueReference::new(
+        "DEMO-42",
+        Some("https://linear.app/ac%2Fme/issue/DEMO-42/example"),
+    );
+    assert_eq!(encoded.related_url("DEMO-7"), None);
+}
