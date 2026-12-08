@@ -31,8 +31,9 @@ fn start(ctx: &Ctx, args: &IssueStart) -> Result<()> {
             ),
         );
     }
+    crate::hook::check_skips(ctx, &args.hook, crate::hook::Op::IssueUpdate)?;
     let identifier = target(ctx, &args.target)?;
-    transition::run_for(ctx, Verb::Start, identifier)
+    transition::run_for(ctx, Verb::Start, identifier, &args.hook)
 }
 
 /// The issue to start: the one named, or one picked from the team's

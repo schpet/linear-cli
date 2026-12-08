@@ -2,8 +2,11 @@
 //! file uploads `issue comment add --attach` embeds.
 use std::path::Path;
 
+use crate::cli::HookArgs;
 use crate::cli::issue::IssueAttach;
 use crate::client::LinearClient;
+use crate::commands::comment_add::{self, CommentTarget};
+use crate::commands::draft::Source;
 use crate::commands::outcome;
 use crate::commands::upload::{self, UploadedFile};
 use crate::ctx::Ctx;
@@ -17,21 +20,43 @@ pub fn run(ctx: &Ctx, args: &IssueAttach) -> Result<()> {
     attach_file(ctx, args).context("Failed to attach file")
 }
 
+/// With `--comment`, the hooks on comment.create approve the comment's text
+/// before anything is uploaded, and only the approved text is sent. The
+/// attachment alone is not a covered write.
 fn attach_file(ctx: &Ctx, args: &IssueAttach) -> Result<()> {
+    let hook = HookArgs {
+        dry_run: args.dry_run,
+        skip_hook: args.skip_hook.clone(),
+    };
+    if args.comment.is_some() {
+        crate::hook::preflight(ctx, &hook, crate::hook::Op::CommentCreate)?;
+    }
     let identifier = super::require(ctx, &args.issue_id)?;
-    upload::validate_file(&args.filepath)?;
+    // Everything Linear would refuse about the file fails before any hook.
+    upload::prepare(&args.filepath, args.public)?;
     let client = ctx.client()?;
     let issue_uuid = ctx.spin(true, lookup(client, &identifier))?;
+    let comment = match &args.comment {
+        None => None,
+        Some(text) => {
+            let input = comment_add::build_input(
+                CommentTarget::Issue {
+                    issue_id: identifier.clone(),
+                },
+                text.clone(),
+                None,
+                None,
+            );
+            match comment_add::prepare(ctx, &hook, input, Source::Given)? {
+                Some(write) => Some(write.into_inner().input.body),
+                None => return Ok(()),
+            }
+        }
+    };
     let file = upload_file(ctx, &args.filepath, args.public)?;
     let attachment = ctx.spin(
         true,
-        attach(
-            client,
-            &issue_uuid,
-            &file,
-            args.title.as_deref(),
-            args.comment.as_deref(),
-        ),
+        attach(client, &issue_uuid, &file, args.title.as_deref(), comment),
     )?;
     ctx.print(attach_output(
         &attachment,
@@ -41,7 +66,9 @@ fn attach_file(ctx: &Ctx, args: &IssueAttach) -> Result<()> {
     ))
 }
 
-/// Uploads one file, printing its result (and any warning) as soon as it is done.
+/// Prepares and uploads one file, printing its result (and any warning) as
+/// soon as it is done. The file is checked again here, as the hooks may
+/// have run since it was first checked.
 pub(super) fn upload_file(ctx: &Ctx, path: &Path, public: bool) -> Result<UploadedFile> {
     let file = upload::prepare(path, public)?;
     let client = ctx.client()?;
@@ -70,7 +97,7 @@ async fn attach(
     issue_uuid: &str,
     file: &UploadedFile,
     title: Option<&str>,
-    comment: Option<&str>,
+    approved_comment: Option<String>,
 ) -> Result<CreatedAttachment, Error> {
     let data: AttachmentCreate = client
         .mutate(AttachmentCreateVariables {
@@ -81,7 +108,7 @@ async fn attach(
                     .unwrap_or(&file.file.filename)
                     .to_owned(),
                 url: file.asset_url.clone(),
-                comment_body: comment.map(str::to_owned),
+                comment_body: approved_comment,
             },
         })
         .await

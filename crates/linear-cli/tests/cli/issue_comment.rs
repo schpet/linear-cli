@@ -187,11 +187,11 @@ fn add_uploads_attachments_and_links_them_in_the_body() {
         .to_owned();
     assert!(body.contains("See attached"), "{body}");
     assert!(
-        body.contains("![shot.png](https://uploads.linear.app/acme/shot.png)"),
+        body.contains("![shot\\.png](https://uploads.linear.app/acme/shot.png)"),
         "{body}"
     );
     assert!(
-        body.contains("[notes.txt](https://uploads.linear.app/acme/notes.txt)"),
+        body.contains("[notes\\.txt](https://uploads.linear.app/acme/notes.txt)"),
         "{body}"
     );
 }
@@ -1522,4 +1522,33 @@ fn comment_update_keeps_original_error_if_ownership_cannot_confirm_deletion() {
             ["UpdateComment", "GetCommentIssueLifecycle"]
         );
     }
+}
+
+/// A file's name and URL cannot add anything to the comment but its one
+/// link: the name is escaped and kept on one line, and the URL encoded.
+#[test]
+fn add_escapes_a_hostile_file_name_in_its_link() {
+    let hostile = "notes](evil)\n# Injected `x` <b>.txt";
+    let inline = "**draft**&copy;.txt";
+    let api = MockLinear::start();
+    api.on("FileUpload", file_upload(&api, hostile, "/signed/notes"))
+        .on_http("PUT", "/signed/notes", 200, b"")
+        .on("FileUpload", file_upload(&api, inline, "/signed/draft"))
+        .on_http("PUT", "/signed/draft", 200, b"")
+        .on("AddComment", created());
+    Cli::for_api(&api)
+        .file(&format!("cwd/{hostile}"), "notes")
+        .file(&format!("cwd/{inline}"), "draft")
+        .run(&[
+            "issue", "comment", "add", "ENG-1", "--body", "See", "--attach", hostile, "--attach",
+            inline,
+        ])
+        .success();
+    assert_eq!(
+        api.variables("AddComment")["input"]["body"],
+        "See\n\n\
+         [notes\\]\\(evil\\) \\# Injected \\`x\\` \\<b\\>\\.txt]\
+         (https://uploads.linear.app/acme/notes]%28evil%29%0A#%20Injected%20%60x%60%20%3Cb%3E.txt)\n\
+         [\\*\\*draft\\*\\*\\&copy\\;\\.txt](https://uploads.linear.app/acme/**draft**%26copy;.txt)"
+    );
 }

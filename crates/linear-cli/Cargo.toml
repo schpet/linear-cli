@@ -26,6 +26,7 @@ cynic-introspection = "3.14"
 serde = { version = "1", features = ["derive"] }
 minijinja = { version = "3.1", default-features = false, features = ["builtins", "macros", "multi_template", "serde", "fuel", "unstable_machinery"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+schemars = "1.2"
 toml = { version = "1.0.3", default-features = false, features = ["parse", "display", "std", "serde", "preserve_order"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots", "gzip", "brotli", "deflate"] }
 tokio = { version = "1.47.4", default-features = false, features = ["rt", "time", "macros", "net", "process", "io-util"] }

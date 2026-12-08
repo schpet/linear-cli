@@ -31,11 +31,15 @@ use plan::{Change, State, Step, Stubs};
 use report::Action;
 use slots::{Layout, Scope, SkillEnv};
 
-pub fn run(command: &SkillCommand, templates: Option<&TemplateConfig>) -> Result<()> {
+/// `guide` is what `show` renders with: the template configuration and the
+/// pre-write hook section appended to the guide.
+pub fn run(command: &SkillCommand, guide: Option<&(TemplateConfig, String)>) -> Result<()> {
     match command {
         SkillCommand::SessionStart(args) => hooks::session_start(args.agent),
         SkillCommand::Show(args) => {
-            show(args, templates.expect("show loads template configuration"))
+            let (templates, pre_write_hook_section) =
+                guide.expect("show loads template configuration");
+            show(args, templates, pre_write_hook_section)
         }
         SkillCommand::Setup(args) => {
             let (stdout, stderr, result) = setup(
@@ -75,8 +79,15 @@ fn print(stdout: &[u8], stderr: &str) -> Result<()> {
 
 /// Prints the guide as raw Markdown: no pager, color or wrapping, so an agent
 /// reads all of it in one call.
-fn show(args: &cli::skill::SkillShow, templates: &TemplateConfig) -> Result<()> {
-    let rendered = guide::render(&cli::command(), templates, &args.command)?;
+fn show(
+    args: &cli::skill::SkillShow,
+    templates: &TemplateConfig,
+    pre_write_hook_section: &str,
+) -> Result<()> {
+    let mut rendered = guide::render(&cli::command(), templates, &args.command)?;
+    if !pre_write_hook_section.is_empty() {
+        rendered = format!("{}\n\n{pre_write_hook_section}", rendered.trim_end());
+    }
     let stdout = Stdout::new();
     stdout.write(rendered.as_bytes())?;
     stdout.flush()

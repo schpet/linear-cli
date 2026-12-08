@@ -50,18 +50,26 @@ pub(super) fn compile_templates(
     TemplateConfig::from_tiers_with_experimental(tiers, opt_in || mode.unwrap_or(false))
 }
 
+/// The template preferences and the hooks of the global and project
+/// config files; a hook's problems are kept with them, not raised.
 pub fn load_template_config(
     inputs: &ConfigInputs,
     files: &impl FileSource,
     extra_files: &[PathBuf],
     snippets: &[String],
     experimental_templates: bool,
-) -> Result<TemplateConfig> {
+) -> Result<(TemplateConfig, crate::hook::config::HookConfig)> {
     let root = repo_root(&inputs.cwd, files);
     let paths = discover_config_paths(inputs, root.as_deref());
     let global = super::startup::read_tier(&paths.global, files)?;
     let project = super::startup::read_tier(&paths.project, files)?;
     let mut config = compile_templates(global.as_ref(), project.as_ref(), experimental_templates)?;
+    let hooks = crate::hook::config::load(
+        global.as_ref(),
+        project.as_ref(),
+        root.as_deref(),
+        inputs.env("HOME"),
+    );
     let extra_files = extra_files
         .iter()
         .map(|path| {
@@ -73,7 +81,7 @@ pub fn load_template_config(
         })
         .collect::<Vec<_>>();
     apply_template_overrides(&mut config, files, &extra_files, snippets)?;
-    Ok(config)
+    Ok((config, hooks))
 }
 
 /// Shared overlay handling for the normal and offline startup paths. Explicit

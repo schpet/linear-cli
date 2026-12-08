@@ -155,7 +155,7 @@ fn git_start_creates_the_issue_branch_and_marks_it_started() {
     );
     assert_eq!(
         api.variables("UpdateIssueState"),
-        json!({ "issueId": "ENG-7", "stateId": "state-progress" })
+        json!({ "id": "ENG-7", "input": { "stateId": "state-progress" } })
     );
 }
 
@@ -205,7 +205,8 @@ fn git_start_accepts_a_custom_branch_and_base_ref() {
 fn git_start_fails_after_preparing_the_branch_when_the_state_update_fails() {
     let api = MockLinear::start();
     api.on("GetIssueTransitionDetails", details())
-        .on_error("GetWorkflowStates", "Team not found");
+        .on("GetWorkflowStates", states())
+        .on_error("UpdateIssueState", "Team not found");
     let cli = git(Cli::for_api(&api));
     let run = cli.run(&["issue", "git", "start", "ENG-7"]);
     run.failure()
@@ -276,7 +277,7 @@ fn jj_start_makes_a_new_described_change() {
     assert!(calls(&cli, "git").is_empty());
     assert_eq!(
         api.variables("UpdateIssueState"),
-        json!({ "issueId": "ENG-7", "stateId": "state-progress" })
+        json!({ "id": "ENG-7", "input": { "stateId": "state-progress" } })
     );
 }
 
@@ -887,20 +888,25 @@ fn commits_was_removed_and_says_how_to_search_with_jj() {
 #[test]
 fn git_start_outside_a_repository_says_so_before_changing_the_state() {
     let api = MockLinear::start();
-    api.on("GetIssueTransitionDetails", details());
+    api.on("GetIssueTransitionDetails", details())
+        .on("GetWorkflowStates", states());
     let cli =
         Cli::for_api(&api).stub_bin("git", "echo 'fatal: not a git repository' >&2; exit 128");
     cli.run(&["issue", "git", "start", "ENG-7"])
         .failure()
         .stderr_has("Not in a git repository")
         .stderr_has("linear issue start <ISSUE>");
-    assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+    assert_eq!(
+        api.operations(),
+        ["GetIssueTransitionDetails", "GetWorkflowStates"]
+    );
 }
 
 #[test]
 fn jj_start_stops_when_the_change_probe_fails() {
     let api = MockLinear::start();
-    api.on("GetIssueTransitionDetails", details());
+    api.on("GetIssueTransitionDetails", details())
+        .on("GetWorkflowStates", states());
     let cli = Cli::for_api(&api)
         .env("LINEAR_TEAM_ID", "ENG")
         .file("cwd/.jj/repo/store", "")
@@ -909,7 +915,10 @@ fn jj_start_stops_when_the_change_probe_fails() {
         .failure()
         .stderr_has("concurrent operation");
     assert_eq!(calls(&cli, "jj").len(), 1);
-    assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+    assert_eq!(
+        api.operations(),
+        ["GetIssueTransitionDetails", "GetWorkflowStates"]
+    );
 }
 
 #[test]
@@ -978,7 +987,7 @@ fn git_start_creates_a_local_branch_when_only_another_revision_has_its_name() {
         );
         assert_eq!(
             api.variables("UpdateIssueState"),
-            json!({"issueId": "ENG-7", "stateId": "state-progress"})
+            json!({ "id": "ENG-7", "input": { "stateId": "state-progress" } })
         );
     }
 }
@@ -986,7 +995,8 @@ fn git_start_creates_a_local_branch_when_only_another_revision_has_its_name() {
 #[test]
 fn git_start_still_requires_a_terminal_when_a_local_branch_exists() {
     let api = MockLinear::start();
-    api.on("GetIssueTransitionDetails", details());
+    api.on("GetIssueTransitionDetails", details())
+        .on("GetWorkflowStates", states());
     let cli = Cli::for_api(&api).stub_bin(
         "git",
         "case \"$1 $2\" in
@@ -997,7 +1007,10 @@ fn git_start_still_requires_a_terminal_when_a_local_branch_exists() {
     cli.run(&["issue", "git", "start", "ENG-7"])
         .usage_error()
         .stderr_has("--branch with a new name");
-    assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+    assert_eq!(
+        api.operations(),
+        ["GetIssueTransitionDetails", "GetWorkflowStates"]
+    );
     assert!(
         !calls(&cli, "git")
             .iter()
@@ -1009,7 +1022,8 @@ fn git_start_still_requires_a_terminal_when_a_local_branch_exists() {
 fn git_start_preserves_unexpected_git_probe_failures() {
     for status in [2, 128] {
         let api = MockLinear::start();
-        api.on("GetIssueTransitionDetails", details());
+        api.on("GetIssueTransitionDetails", details())
+            .on("GetWorkflowStates", states());
         let cli = Cli::for_api(&api).file("cwd/.git/HEAD", "").stub_bin(
             "git",
             &format!(
@@ -1023,7 +1037,10 @@ fn git_start_preserves_unexpected_git_probe_failures() {
             .failure()
             .stderr_has("Failed to check if branch exists")
             .stderr_has("fatal: corrupt refs");
-        assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+        assert_eq!(
+            api.operations(),
+            ["GetIssueTransitionDetails", "GetWorkflowStates"]
+        );
         assert!(
             !calls(&cli, "git")
                 .iter()
@@ -1035,7 +1052,8 @@ fn git_start_preserves_unexpected_git_probe_failures() {
 #[test]
 fn git_start_does_not_treat_a_revision_expression_as_a_branch() {
     let api = MockLinear::start();
-    api.on("GetIssueTransitionDetails", details());
+    api.on("GetIssueTransitionDetails", details())
+        .on("GetWorkflowStates", states());
     let cli = Cli::for_api(&api).stub_bin(
         "git",
         "case \"$1 $2\" in
@@ -1049,7 +1067,10 @@ fn git_start_does_not_treat_a_revision_expression_as_a_branch() {
     let run = cli.run(&["issue", "git", "start", "ENG-7", "--branch", "main~0"]);
     run.failure().stderr_has("not a valid branch name");
     assert_eq!(run.stdout, "", "a failed checkout reports nothing done");
-    assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+    assert_eq!(
+        api.operations(),
+        ["GetIssueTransitionDetails", "GetWorkflowStates"]
+    );
 }
 
 #[test]
@@ -2013,7 +2034,8 @@ fn jj_start_keeps_reporting_the_change_when_describing_it_fails() {
         (jj_at(CHANGE, "", true), "reused", CHANGE),
     ] {
         let api = MockLinear::start();
-        api.on("GetIssueTransitionDetails", details());
+        api.on("GetIssueTransitionDetails", details())
+            .on("GetWorkflowStates", states());
         let cli = jj_starting_on(
             Cli::for_api(&api),
             &at,
@@ -2033,14 +2055,18 @@ fn jj_start_keeps_reporting_the_change_when_describing_it_fails() {
             _ => format!("✓ Reused empty, undescribed jj change {CHANGE}\n"),
         };
         assert_eq!(run.stdout, prepared);
-        assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+        assert_eq!(
+            api.operations(),
+            ["GetIssueTransitionDetails", "GetWorkflowStates"]
+        );
     }
 }
 
 #[test]
 fn jj_start_says_a_change_was_created_when_its_id_cannot_be_read() {
     let api = MockLinear::start();
-    api.on("GetIssueTransitionDetails", details());
+    api.on("GetIssueTransitionDetails", details())
+        .on("GetWorkflowStates", states());
     let at = jj_at(CHANGE, "work\n", false);
     let cli = Cli::for_api(&api)
         .file("cwd/.jj/repo/store", "")
@@ -2063,7 +2089,10 @@ fn jj_start_says_a_change_was_created_when_its_id_cannot_be_read() {
         format!("✓ Created and switched to a new jj change from {CHANGE}\n")
     );
     assert!(describes(&cli).is_empty());
-    assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+    assert_eq!(
+        api.operations(),
+        ["GetIssueTransitionDetails", "GetWorkflowStates"]
+    );
 }
 
 #[test]
@@ -2079,7 +2108,8 @@ fn jj_start_refuses_a_probe_it_cannot_read_before_changing_anything() {
         ),
     ] {
         let api = MockLinear::start();
-        api.on("GetIssueTransitionDetails", details());
+        api.on("GetIssueTransitionDetails", details())
+            .on("GetWorkflowStates", states());
         let cli = Cli::for_api(&api).file("cwd/.jj/repo/store", "").stub_bin(
             "jj",
             &format!(
@@ -2093,7 +2123,10 @@ fn jj_start_refuses_a_probe_it_cannot_read_before_changing_anything() {
         run.failure().stderr_has("Unexpected output from `jj log`");
         assert_eq!(run.stdout, "", "{probe}");
         assert_eq!(calls(&cli, "jj").len(), 1, "{probe}");
-        assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+        assert_eq!(
+            api.operations(),
+            ["GetIssueTransitionDetails", "GetWorkflowStates"]
+        );
     }
 }
 
@@ -2126,7 +2159,8 @@ fn jj_start_shows_a_hostile_title_escaped_and_writes_it_as_it_is() {
 fn jj_start_keeps_its_lines_when_starting_the_issue_fails() {
     let api = MockLinear::start();
     api.on("GetIssueTransitionDetails", details())
-        .on_error("GetWorkflowStates", "Team not found");
+        .on("GetWorkflowStates", states())
+        .on_error("UpdateIssueState", "Team not found");
     let cli = jj(Cli::for_api(&api));
     let run = cli.run(&["issue", "jj", "start", "ENG-7"]);
     run.failure()
@@ -2193,7 +2227,8 @@ fn git_start_from_a_detached_head_names_the_commit_it_left() {
 #[test]
 fn git_start_with_a_base_that_names_no_commit_fails_before_checking_out() {
     let api = MockLinear::start();
-    api.on("GetIssueTransitionDetails", details());
+    api.on("GetIssueTransitionDetails", details())
+        .on("GetWorkflowStates", states());
     let cli = git(Cli::for_api(&api));
     let run = cli.run(&["issue", "git", "start", "ENG-7", "--from-ref", "nope"]);
     run.usage_error()
@@ -2203,7 +2238,10 @@ fn git_start_with_a_base_that_names_no_commit_fails_before_checking_out() {
         .stderr_has("Pass --from-ref a branch, tag or commit that exists");
     assert_eq!(run.stdout, "");
     assert!(!calls(&cli, "git").iter().any(|args| args[0] == "checkout"));
-    assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+    assert_eq!(
+        api.operations(),
+        ["GetIssueTransitionDetails", "GetWorkflowStates"]
+    );
 }
 
 #[test]
@@ -2380,7 +2418,8 @@ fn blank_or_runtime_failed_commit_templates_print_nothing_and_prepare_no_jj_chan
     ] {
         let api = MockLinear::start();
         api.on("GetIssueDetails", details())
-            .on("GetIssueTransitionDetails", details());
+            .on("GetIssueTransitionDetails", details())
+            .on("GetWorkflowStates", states());
         let cli = jj(Cli::for_api(&api)).file("cwd/linear.toml", configuration);
         for command in [
             &["issue", "describe", "ENG-7"][..],
@@ -2393,7 +2432,11 @@ fn blank_or_runtime_failed_commit_templates_print_nothing_and_prepare_no_jj_chan
         assert!(calls(&cli, "jj").is_empty());
         assert_eq!(
             api.operations(),
-            ["GetIssueDetails", "GetIssueTransitionDetails"]
+            [
+                "GetIssueDetails",
+                "GetIssueTransitionDetails",
+                "GetWorkflowStates"
+            ]
         );
     }
 }
@@ -2659,5 +2702,106 @@ fn archived_issues_can_start_work_and_deletion_races_keep_repository_recovery() 
             }
             assert!(!cli.calls(tool).is_empty());
         }
+    }
+}
+
+/// A project check `gate` on issue.update, not yet trusted.
+const UNTRUSTED_GATE: &str = "[hooks.gate]\non = [\"issue.update\"]\ncheck = \"hooks/gate/run\"\n";
+
+/// The pending start of an issue waits for its hooks before the repository
+/// is touched; an issue that keeps its status runs none and needs no trust.
+#[test]
+fn an_untrusted_hook_stops_a_pending_vcs_start_but_not_a_settled_one() {
+    for tool in ["git", "jj"] {
+        let api = MockLinear::start();
+        api.on("GetIssueTransitionDetails", details())
+            .on("GetWorkflowStates", states());
+        let cli = Cli::for_api(&api)
+            .file("cwd/.linear.toml", UNTRUSTED_GATE)
+            .script("cwd/hooks/gate/run", "touch \"$HOME/ran\"");
+        let cli = if tool == "git" { git(cli) } else { jj(cli) };
+        cli.run(&["issue", tool, "start", "ENG-7"])
+            .failure()
+            .stderr_has("Hook gate is new or changed and has not been trusted");
+        assert!(calls(&cli, tool).is_empty(), "{:?}", calls(&cli, tool));
+        assert_eq!(
+            api.operations(),
+            ["GetIssueTransitionDetails", "GetWorkflowStates"]
+        );
+
+        let mut started = details();
+        started["issue"]["state"] = json!({ "name": "In Review", "type": "started" });
+        let api = MockLinear::start();
+        api.on("GetIssueTransitionDetails", started);
+        let cli = Cli::for_api(&api)
+            .file("cwd/.linear.toml", UNTRUSTED_GATE)
+            .script("cwd/hooks/gate/run", "touch \"$HOME/ran\"");
+        let cli = if tool == "git" { git(cli) } else { jj(cli) };
+        cli.run(&["issue", tool, "start", "ENG-7"])
+            .success()
+            .stdout_has("✓ Left Linear issue ENG-7 in \"In Review\" (already started)");
+        assert!(!calls(&cli, tool).is_empty());
+        assert!(!cli.path("home/ran").exists());
+        assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
+    }
+}
+
+/// A refused, failed or previewed pending start leaves the repository
+/// alone: no checkout, and not even jj's snapshotting probe.
+#[test]
+fn a_vcs_start_the_hooks_stop_or_preview_runs_no_vcs_command() {
+    let config = "[hooks.gate]\non = [\"issue.update\"]\ncheck = \"~/gate/run\"\n";
+    for tool in ["git", "jj"] {
+        for (gate, extra, code) in [
+            ("echo 'Not today' >&2; exit 2", None, 6),
+            ("exit 1", None, 1),
+            ("exit 0", Some("--dry-run"), 0),
+        ] {
+            let api = MockLinear::start();
+            api.on("GetIssueTransitionDetails", details())
+                .on("GetWorkflowStates", states());
+            let cli = Cli::for_api(&api)
+                .file("home/.config/linear/linear.toml", config)
+                .script("home/gate/run", gate);
+            let cli = if tool == "git" { git(cli) } else { jj(cli) };
+            let mut args = vec!["issue", tool, "start", "ENG-7"];
+            args.extend(extra);
+            let run = cli.run(&args);
+            assert_eq!(run.code, code, "{tool} {gate}\n{run}");
+            assert!(calls(&cli, tool).is_empty(), "{:?}", calls(&cli, tool));
+            assert_eq!(
+                api.operations(),
+                ["GetIssueTransitionDetails", "GetWorkflowStates"]
+            );
+            if extra.is_some() {
+                let envelope: Value = serde_json::from_str(&run.stdout).expect("envelope");
+                assert_eq!(
+                    envelope,
+                    json!({ "v": 1, "op": "issue.update", "workspace": null, "id": "ENG-7",
+                            "input": { "stateId": "state-progress" } })
+                );
+            }
+        }
+    }
+}
+
+/// A dry run of a start that would change nothing says so on stderr, and
+/// prints and does nothing else.
+#[test]
+fn a_settled_vcs_start_dry_run_changes_nothing() {
+    for tool in ["git", "jj"] {
+        let mut started = details();
+        started["issue"]["state"] = json!({ "name": "In Review", "type": "started" });
+        let api = MockLinear::start();
+        api.on("GetIssueTransitionDetails", started);
+        let cli = Cli::for_api(&api);
+        let cli = if tool == "git" { git(cli) } else { jj(cli) };
+        let run = cli.run(&["issue", tool, "start", "ENG-7", "--dry-run"]);
+        run.success().stderr_has(
+            "No change: issue ENG-7 is already started (In Review), so there is no write to preview.",
+        );
+        assert_eq!(run.stdout, "");
+        assert!(calls(&cli, tool).is_empty(), "{:?}", calls(&cli, tool));
+        assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
     }
 }

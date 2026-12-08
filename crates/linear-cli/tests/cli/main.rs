@@ -11,6 +11,8 @@ mod cycle;
 mod document;
 mod errors;
 mod harness;
+mod hook;
+mod hook_envelopes;
 mod initiative;
 mod issue_attach;
 mod issue_comment;

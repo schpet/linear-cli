@@ -4,14 +4,16 @@ use super::write::{self as shared, Backend, CreateSettings, Parent, Ui};
 use super::write_network::NetworkBackend;
 use crate::{
     cli::{
+        HookArgs,
         issue::IssueCreate,
         values::{Priority, UserRef},
     },
-    commands::{confirm, outcome, team_key::configured_team_key},
+    commands::{confirm, draft, outcome, team_key::configured_team_key},
     config::AssignSelf,
     ctx::Ctx,
     error::{Error, Result, ResultExt},
-    graphql::{edit::Edit, scalars::TimelessDate},
+    graphql::{edit::Edit, operations::issue::CreateIssueVariables, scalars::TimelessDate},
+    hook::Op,
     platform::{
         editor,
         prompt::{Choice, Prompter, Text},
@@ -25,6 +27,7 @@ pub fn run(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
 }
 
 fn create(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, Op::IssueCreate)?;
     // `--interactive` asks for every field; clap keeps it apart from the
     // field flags, so it never overrides a given value.
     let interactive = ctx.optional_prompts(args.interactive)?;
@@ -52,7 +55,15 @@ fn create(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
         yes: args.confirm.yes,
     };
     let mut ui = Prompts::new(ctx);
-    create_with(ctx, &mut ui, &fields, description, interactive, confirm)
+    create_with(
+        ctx,
+        &mut ui,
+        &fields,
+        description,
+        interactive,
+        confirm,
+        &args.hook,
+    )
 }
 
 /// Whether to ask before creating: after the `--interactive` wizard, or when
@@ -84,10 +95,12 @@ fn create_with(
     description: Option<String>,
     interactive: bool,
     confirm: Confirm,
+    hook: &HookArgs,
 ) -> Result<()> {
     let backend = backend(ctx)?;
     let settings = settings(ctx);
-    let input = if interactive {
+    // A description typed in the wizard, saved if the hooks stop the write.
+    let (input, typed) = if interactive {
         let prompted = ctx.block_on(super::create_prompt::prompt(
             &backend, ui, &settings, fields,
         ))?;
@@ -100,7 +113,11 @@ fn create_with(
             return Ok(());
         }
         ui.note(&header(&prompted.team_key))?;
-        prompted.input
+        let typed = match &prompted.input.description {
+            Edit::Set(text) => Some(text.clone()),
+            Edit::Unchanged | Edit::Clear => None,
+        };
+        (prompted.input, typed)
     } else {
         let fallback = ctx.interactive();
         let assembled = ctx.block_on(flag_input(
@@ -120,9 +137,17 @@ fn create_with(
             }
         }
         ui.note(&header(&assembled.team_display))?;
-        assembled.input
+        (assembled.input, None)
     };
-    let issue = ctx.spin(true, backend.create(input))?;
+    let variables = CreateIssueVariables { input };
+    let prepared = crate::hook::prepare_issue(ctx, hook, variables).map_err(|error| match &typed {
+        Some(text) => draft::rescue(error, text, draft::Kind::WizardDescription),
+        None => error,
+    });
+    let Some(write) = prepared? else {
+        return Ok(());
+    };
+    let issue = ctx.spin(true, backend.create(write))?;
     ctx.print(output(&issue))
 }
 

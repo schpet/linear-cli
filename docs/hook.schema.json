@@ -1,0 +1,391 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "linear hook input",
+  "description": "The write a command proposes, which a pre-write hook reads on stdin. A rewrite of a comment prints `#/$defs/CommentRewrite`, or nothing to leave it unchanged.",
+  "type": "object",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "issue.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/IssueCreateInput"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "issue.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The issue being updated, as an identifier like ENG-123"
+        },
+        "input": {
+          "$ref": "#/$defs/IssueUpdateInput"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "comment.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/CommentCreateInput"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ]
+    }
+  ],
+  "$defs": {
+    "IssueCreateInput": {
+      "type": "object",
+      "description": "The issue the command proposes to create. A field the command does not set is omitted, so Linear's default applies. `teamId`, `labelIds` and every other reference are Linear UUIDs.",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assigneeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delegateId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dueDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "estimate": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "labelIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "teamId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectMilestoneId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cycleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stateId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "templateId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "useDefaultTemplate": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "teamId"
+      ]
+    },
+    "IssueUpdateInput": {
+      "type": "object",
+      "description": "The changes the command proposes. A field it leaves alone is omitted, and a field it clears is null. `labelIds` replaces the labels, while `addedLabelIds` and `removedLabelIds` change them. References such as `teamId`, `stateId` and the label lists are Linear UUIDs.",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assigneeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delegateId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dueDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "estimate": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "descriptionData": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "JSON text, as a string"
+        },
+        "labelIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "addedLabelIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removedLabelIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectMilestoneId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cycleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stateId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trashed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "slaType": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Which days count toward the issue's SLA: currently `all` (all days) or `onlyBusinessDays`"
+        }
+      }
+    },
+    "CommentCreateInput": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issueId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "documentContentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "initiativeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "The comment the command proposes: its Markdown body, without the links of files attached to it, and the one thing it is on. `issueId` is an identifier like ENG-123; a project, initiative or document target, `parentId` (the top-level comment a reply answers) and `id` are UUIDs."
+    },
+    "CommentRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty a comment.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "What a rewrite of a comment prints to replace its body: the new Markdown body, without attachment links. Print nothing to leave the comment unchanged."
+    }
+  }
+}

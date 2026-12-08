@@ -643,6 +643,10 @@ guide_help_notes = '''
 
 - `--no-pager` exists only on `issue mine`, `issue query`, `issue view`,
   `issue history` and `project view`. Other commands reject it.
+- Exit status 6: a configured pre-write hook refused the write; fix it as the
+  message says. `--dry-run` on a covered write prints it without sending it.
+- Never run `linear hook trust` yourself; ask the user to. Pass
+  `--skip-hook ID` only when the user asks.
 {% endblock %}'''
 
 skill_api = '''

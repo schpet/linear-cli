@@ -2,9 +2,10 @@
 //! the single `AddComment` mutation and its output. Each target command
 //! checks its flags, resolves its target, and only then opens the editor, so
 //! nothing typed is lost to a target that does not exist.
+use crate::cli::HookArgs;
 use crate::cli::values::TextSource;
 use crate::client::LinearClient;
-use crate::commands::{confirm, outcome, text_input};
+use crate::commands::{confirm, draft, outcome, text_input};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
 use crate::graphql::operations::comment::{
@@ -12,6 +13,7 @@ use crate::graphql::operations::comment::{
     DocumentCommentTargetVariables, GetCommentVariables, GetDocumentCommentTarget, GetReplyParent,
     ReplyParent,
 };
+use crate::hook::Prepared;
 use crate::refs::{is_linear_uuid, reject_comment_url, reject_linear_url};
 
 /// Linear requires exactly one target even for replies.
@@ -211,14 +213,37 @@ pub fn build_input(
     input
 }
 
+/// Runs the hooks on `input`, a comment without attachments. `None` when
+/// `--dry-run` printed it instead. When they stop a body the user `typed`,
+/// it is saved first, as it was before any rewrite, and the error says
+/// where.
+pub fn prepare(
+    ctx: &Ctx,
+    hook: &HookArgs,
+    input: CommentCreateInput,
+    source: draft::Source,
+) -> Result<Option<Prepared<AddCommentVariables>>> {
+    let typed = match source {
+        draft::Source::Typed => Some(input.body.clone()),
+        draft::Source::Given => None,
+    };
+    crate::hook::prepare_comment(ctx, hook, AddCommentVariables { input }).map_err(|error| {
+        match &typed {
+            Some(body) => draft::rescue(error, body, draft::Kind::Comment),
+            None => error,
+        }
+    })
+}
+
 /// Send the mutation once. A failure after the request may have reached
 /// Linear says the comment may already exist; nothing is retried.
 pub async fn create(
     client: &LinearClient,
-    input: CommentCreateInput,
+    write: Prepared<AddCommentVariables>,
 ) -> Result<CreatedComment, Error> {
-    let issue_id = input.issue_id.clone();
-    let result: Result<AddComment, _> = client.mutate(AddCommentVariables { input }).await;
+    let variables = write.into_inner();
+    let issue_id = variables.input.issue_id.clone();
+    let result: Result<AddComment, _> = client.mutate(variables).await;
     let result = match result {
         Ok(result) => result,
         Err(failure) => {

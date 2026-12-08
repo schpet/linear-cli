@@ -38,23 +38,29 @@ fn run(cli: Cli, settings: &mut DisplaySettings) -> Result<()> {
     let command = match command {
         RootCommand::Completions(action) => return completions_command(&action),
         RootCommand::Markdown(_) => return markdown(),
+        RootCommand::Hook(cli::hook::Hook {
+            command: cli::hook::HookCommand::Schema,
+        }) => return commands::hook::schema(),
         RootCommand::Skill(args) => {
-            let templates = match &args.command {
+            let guide = match &args.command {
                 cli::skill::SkillCommand::Show(show) => {
-                    Some(offline_templates(show.builtin, &global).map_err(skill_recovery_hint)?)
+                    let (templates, hooks, store) =
+                        offline_templates(show.builtin, &global).map_err(skill_recovery_hint)?;
+                    let pre_write_hook_section = crate::hook::guide_section(&hooks, store.as_ref());
+                    Some((templates, pre_write_hook_section))
                 }
                 cli::skill::SkillCommand::Setup(_)
                 | cli::skill::SkillCommand::Status(_)
                 | cli::skill::SkillCommand::Remove(_)
                 | cli::skill::SkillCommand::SessionStart(_) => None,
             };
-            return commands::skill::run(&args.command, templates.as_ref());
+            return commands::skill::run(&args.command, guide.as_ref());
         }
         RootCommand::Config(args)
             if args.command.is_some() && !matches!(args.command, Some(ConfigCommand::Check)) =>
         {
             let command = args.command.as_ref().expect("inspection command selected");
-            let templates = offline_templates(command.defaults(), &global)?;
+            let (templates, _, _) = offline_templates(command.defaults(), &global)?;
             return commands::config_inspect::run(command, &templates);
         }
         command => command,
@@ -113,14 +119,24 @@ fn run(cli: Cli, settings: &mut DisplaySettings) -> Result<()> {
 }
 
 /// Capture only config discovery paths: unrelated environment, dotenv and auth
-/// must not affect offline guide rendering or preference inspection.
+/// must not affect offline guide rendering or preference inspection. Also
+/// gives the configured pre-write hooks and where their trust decisions live; the
+/// defaults have no hooks.
 fn offline_templates(
     defaults: bool,
     global: &cli::GlobalArgs,
-) -> Result<crate::templates::TemplateConfig> {
+) -> Result<(
+    crate::templates::TemplateConfig,
+    crate::hook::config::HookConfig,
+    Option<crate::hook::trust::Store>,
+)> {
     if defaults {
-        return Ok(crate::templates::TemplateConfig::builtin_with_experimental(
-            global.experimental_templates,
+        return Ok((
+            crate::templates::TemplateConfig::builtin_with_experimental(
+                global.experimental_templates,
+            ),
+            crate::hook::config::HookConfig::default(),
+            None,
         ));
     }
     let cwd = std::env::current_dir().map_err(|error| {
@@ -134,7 +150,8 @@ fn offline_templates(
     let mut process_env = std::collections::BTreeMap::new();
     let names: &[&str] = match os {
         OsFamily::Unix => &["HOME", "XDG_CONFIG_HOME"],
-        OsFamily::Windows => &["APPDATA"],
+        // HOME expands a hook's `~/`, as in normal startup.
+        OsFamily::Windows => &["APPDATA", "HOME"],
     };
     for &name in names {
         match std::env::var(name) {
@@ -145,7 +162,16 @@ fn offline_templates(
             Err(error) => return Err(Error::new(format!("Invalid config path {name}: {error}"))),
         }
     }
-    load_template_config(
+    let store = credentials_path(
+        os,
+        process_env.get("XDG_CONFIG_HOME").map(String::as_str),
+        process_env.get("HOME").map(String::as_str),
+        process_env.get("APPDATA").map(String::as_str),
+    )
+    .as_deref()
+    .and_then(std::path::Path::parent)
+    .map(crate::hook::trust::Store::new);
+    let (templates, hooks) = load_template_config(
         &ConfigInputs {
             cwd,
             os,
@@ -155,7 +181,8 @@ fn offline_templates(
         &global.config_file,
         &global.config,
         global.experimental_templates,
-    )
+    )?;
+    Ok((templates, hooks, store))
 }
 
 fn skill_recovery_hint(error: Error) -> Error {
@@ -176,7 +203,7 @@ fn report(error: &Error, settings: DisplaySettings) {
         // The same word as declining a confirmation, though the status differs.
         ErrorKind::Cancelled => "Canceled.\n".to_owned(),
         ErrorKind::Usage(usage) => usage.render().to_string(),
-        ErrorKind::Failed(_) | ErrorKind::Invalid => {
+        ErrorKind::Failed(_) | ErrorKind::Invalid | ErrorKind::Refused => {
             let terminal = Terminal::detect(settings.no_color);
             let color = terminal.stderr_color();
             // On a terminal, lines wrap at spaces with their indent kept.
@@ -237,6 +264,7 @@ fn dispatch(ctx: &Ctx, command: RootCommand) -> Result<()> {
         RootCommand::InitiativeUpdate(args) => commands::initiative_update::run(ctx, &args.command),
         RootCommand::Label(args) => commands::label::run(ctx, &args.command),
         RootCommand::Template(args) => commands::template::run(ctx, &args.command),
+        RootCommand::Hook(args) => commands::hook::run(ctx, &args.command),
         RootCommand::Document(args) => commands::document::run(ctx, &args.command),
         RootCommand::Config(args) => commands::config_generate::run(ctx, &args),
         RootCommand::Schema(args) => commands::schema::run(ctx, &args),

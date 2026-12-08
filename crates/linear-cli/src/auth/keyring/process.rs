@@ -2,10 +2,9 @@
 //! deadline.
 use std::ffi::OsString;
 use std::io;
-use std::process::{Output, Stdio};
+use std::process::Output;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use super::{LookupFailureCategory, LookupResult};
@@ -15,20 +14,9 @@ use crate::error::Error;
 /// How long one keyring command may run before it is killed.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long output may keep arriving after the tool exits. A pipe stays open
-/// past that only when another process inherited it, and that process never
-/// writes the tool's output.
-const PIPE_GRACE: Duration = Duration::from_millis(500);
+use crate::platform::process::{self, ExchangeError};
 
-#[derive(Debug)]
-pub enum RunError {
-    Runtime(io::Error),
-    Spawn(io::Error),
-    Io(io::Error),
-    Timeout,
-}
-
-impl RunError {
+impl ExchangeError {
     pub fn category(&self) -> LookupFailureCategory {
         match self {
             Self::Spawn(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -67,20 +55,22 @@ impl Tool {
     /// Callers may or may not be inside the command's async runtime, so the
     /// tool runs on a private runtime on its own thread. The child is killed
     /// if it outlives the timeout.
-    pub fn run(&self, args: &[String], input: Option<&[u8]>) -> Result<Output, RunError> {
-        std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(RunError::Runtime)?;
-                    let mut command = Command::new(&self.executable);
-                    command.args(args).envs(self.overlay.iter());
-                    runtime.block_on(run(&mut command, input, self.timeout))
-                })
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    pub fn run(&self, args: &[String], input: Option<&[u8]>) -> Result<Output, ExchangeError> {
+        let mut command = Command::new(&self.executable);
+        command.args(args).envs(self.overlay.iter());
+        // Output is kept whole, so redaction sees every copy of a secret, and
+        // output cut short by a descendant holding a pipe is used as it is.
+        let exchange = process::exchange(command, input, None, self.timeout)?;
+        if !exchange.delivered {
+            // A tool that did not read the whole secret has not stored it.
+            return Err(ExchangeError::Io(io::Error::from(
+                io::ErrorKind::BrokenPipe,
+            )));
+        }
+        Ok(Output {
+            status: exchange.status,
+            stdout: exchange.stdout,
+            stderr: exchange.stderr,
         })
     }
 
@@ -98,16 +88,16 @@ impl Tool {
             ));
         }
         self.run(args, input).map_err(|error| match error {
-            RunError::Spawn(error) => Error::new(format!(
+            ExchangeError::Spawn(error) => Error::new(format!(
                 "Could not run {}: {error}",
                 self.executable.to_string_lossy()
             ))
             .with_hint(install_hint)
             .with_source(error),
-            RunError::Runtime(error) | RunError::Io(error) => {
+            ExchangeError::Runtime(error) | ExchangeError::Io(error) => {
                 Error::new(format!("{} failed: {error}", self.name)).with_source(error)
             }
-            RunError::Timeout => Error::new(format!(
+            ExchangeError::Timeout => Error::new(format!(
                 "{} did not finish within {} seconds",
                 self.name,
                 self.timeout.as_secs()
@@ -160,89 +150,6 @@ fn redact(bytes: &[u8], secret: &[u8]) -> Vec<u8> {
         }
     }
     redacted
-}
-
-/// Runs `command` to completion, feeding `input` on stdin.
-///
-/// The child is killed if it outlives `timeout` or the caller is dropped.
-async fn run(
-    command: &mut Command,
-    input: Option<&[u8]>,
-    timeout: Duration,
-) -> Result<Output, RunError> {
-    command
-        .kill_on_drop(true)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(RunError::Spawn)?;
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let exchange = async {
-        if let (Some(input), Some(mut stdin)) = (input, stdin) {
-            stdin.write_all(input).await.map_err(RunError::Io)?;
-        }
-        let mut stdout_bytes = Vec::new();
-        let mut stderr_bytes = Vec::new();
-        let status = {
-            let reads = async {
-                tokio::try_join!(
-                    read_into(stdout, &mut stdout_bytes),
-                    read_into(stderr, &mut stderr_bytes)
-                )
-            };
-            tokio::pin!(reads);
-            let mut drained = false;
-            let status = tokio::select! {
-                status = child.wait() => status,
-                output = &mut reads => {
-                    output.map_err(RunError::Io)?;
-                    drained = true;
-                    child.wait().await
-                }
-            }
-            .map_err(RunError::Io)?;
-            if !drained && let Ok(output) = tokio::time::timeout(PIPE_GRACE, reads).await {
-                output.map_err(RunError::Io)?;
-            }
-            status
-        };
-        Ok(Output {
-            status,
-            stdout: stdout_bytes,
-            stderr: stderr_bytes,
-        })
-    };
-    match tokio::time::timeout(timeout, exchange).await {
-        Ok(result) => result,
-        Err(_elapsed) => {
-            // Kill and reap so no zombie outlives the lookup.
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            Err(RunError::Timeout)
-        }
-    }
-}
-
-/// Appends everything read from `pipe` to `bytes`, which keeps whatever
-/// arrived if this future is dropped early.
-async fn read_into(pipe: Option<impl AsyncRead + Unpin>, bytes: &mut Vec<u8>) -> io::Result<()> {
-    let Some(mut pipe) = pipe else {
-        return Ok(());
-    };
-    let mut chunk = [0_u8; 4096];
-    loop {
-        let count = pipe.read(&mut chunk).await?;
-        if count == 0 {
-            return Ok(());
-        }
-        bytes.extend_from_slice(chunk.get(..count).unwrap_or_default());
-    }
 }
 
 /// The key a successful lookup printed. Surrounding whitespace (such as

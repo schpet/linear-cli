@@ -115,13 +115,26 @@ impl Cli {
              {script}\n",
             log.display()
         );
-        let path = self.path(&format!("bin/{name}"));
-        let staged = self.path(&format!("bin/.{name}.new"));
+        self.executable(&format!("bin/{name}"), &wrapper)
+    }
+
+    /// Write an executable `sh` script at `rel` that runs `script` with
+    /// `PATH=/usr/bin:/bin`.
+    pub fn script(self, rel: &str, script: &str) -> Self {
+        let contents = format!("#!/bin/sh\nPATH=/usr/bin:/bin\nexport PATH\n{script}\n");
+        self.executable(rel, &contents)
+    }
+
+    fn executable(self, rel: &str, contents: &str) -> Self {
+        let path = self.path(rel);
+        let parent = path.parent().expect("file has a parent");
+        std::fs::create_dir_all(parent).expect("create parent dirs");
+        let staged = parent.join(".executable.new");
         // A child writer keeps sibling test children from inheriting a script's writable fd.
         let status = Command::new("/bin/sh")
             .args(["-c", "printf '%s' \"$2\" > \"$1\"", "write-stub"])
             .arg(&staged)
-            .arg(wrapper)
+            .arg(contents)
             .status()
             .expect("run stub writer");
         assert!(status.success(), "write {}: {status}", staged.display());
@@ -556,6 +569,13 @@ impl Run {
     #[track_caller]
     pub fn unavailable(&self) -> &Self {
         assert_eq!(self.code, 5, "expected an unavailable failure\n{self}");
+        self
+    }
+
+    /// A hook refused the write: status 6.
+    #[track_caller]
+    pub fn refused(&self) -> &Self {
+        assert_eq!(self.code, 6, "expected a hook refusal\n{self}");
         self
     }
 

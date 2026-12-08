@@ -397,6 +397,10 @@ so the global file can hold defaults such as `issue_sort`, and a repository's `.
 
 run `linear config check` to check the loaded environment, `.env`, global/project config and template overlays locally. it needs no login or network and changes no files. ignored settings are informational, with their sources and no values; they exit successfully and need no cleanup. invalid active settings or malformed config exit with status 1. existing warnings about unusable `.env` entries remain warnings.
 
+## pre-write hooks
+
+a pre-write hook is a program of your own that `linear` runs before it creates or updates an issue or adds a comment. it can refuse the write with a message saying how to fix it, or rewrite the comment's body. use hooks to hold people, scripts and AI agents to the same conventions: required fields for a team, a title format, credit on AI-written comments, no secrets in comments. hooks in a repository's `.linear.toml` run once each person approves them with `linear hook trust`, and `--dry-run` shows what a command would send without sending it. see [docs/hooks.md](docs/hooks.md).
+
 ## exit status
 
 scripts can tell why a command failed from its exit status, without parsing the error message:
@@ -409,6 +413,7 @@ scripts can tell why a command failed from its exit status, without parsing the 
 | `3`    | not found: an issue, team, project, or other entity the command looked up does not exist |
 | `4`    | authentication: no usable login, or Linear rejected it (revoked, mistyped, or lacking access), including an OAuth login that expired or was revoked |
 | `5`    | unavailable: Linear could not be reached, timed out, rate limited the request, or failed with a server error, including while renewing an OAuth login. Retrying later may work, but a create or update may still have taken effect |
+| `6`    | refused: a [pre-write hook](docs/hooks.md) refused the write, and nothing was sent |
 | `130`  | cancelled at a prompt or in the editor |
 
 a bulk command (`--bulk`) that fails for several reasons exits with the first of `4`, `5`, `1`, `3` among them, so `3` means every failure was a missing item. `linear --help` lists the statuses too.

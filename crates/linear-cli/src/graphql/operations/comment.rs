@@ -17,20 +17,30 @@ pub struct AddCommentVariables {
 
 /// Absent optional keys are omitted. Callers construct this only through `comment_add::build_input`, which
 /// sets exactly one target field.
-#[derive(cynic::InputObject, Clone, Debug, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "CommentCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The comment the command proposes: its Markdown body, without the links of files attached to it, and the one thing it is on. `issueId` is an identifier like ENG-123; a project, initiative or document target, `parentId` (the top-level comment a reply answers) and `id` are UUIDs."
+)]
 pub struct CommentCreateInput {
     pub body: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub issue_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub document_content_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub initiative_id: Option<String>,
 }

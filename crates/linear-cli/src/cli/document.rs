@@ -209,6 +209,8 @@ pub struct DocumentCommentAdd {
     pub reply_to: Option<String>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]

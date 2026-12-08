@@ -250,5 +250,6 @@ fn root_help_documents_the_exit_statuses() {
         .stdout_has("Exit status:")
         .stdout_has("3  ")
         .stdout_has("4  ")
-        .stdout_has("5  ");
+        .stdout_has("5  ")
+        .stdout_has("6  ");
 }

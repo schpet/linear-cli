@@ -1,6 +1,6 @@
 //! Reading user-supplied text (bodies, descriptions, document content) from files and stdin.
 //!
-//! Every command reads supplied text by one rule: a leading byte-order mark
+//! Every command reads supplied text by one rule: leading byte-order marks
 //! and trailing whitespace (such as the final newline) are dropped, and text
 //! that is then empty counts as none. A command makes no text an error for a
 //! required body and the same as not passing the flag for an optional field.
@@ -23,7 +23,7 @@ pub fn read_source(source: &TextSource) -> std::io::Result<Option<String>> {
 
 /// Reads a file of supplied text, such as a path typed at a prompt.
 pub fn read_text_file(path: impl AsRef<Path>) -> std::io::Result<Option<String>> {
-    read_file(path).map(content)
+    std::fs::read_to_string(path).map(content)
 }
 
 /// Reads a whole UTF-8 file as it is, but for a leading byte-order mark.
@@ -42,9 +42,14 @@ pub fn read_stdin(mut reader: impl Read) -> Result<Option<String>, Error> {
 }
 
 fn content(text: String) -> Option<String> {
-    let text = strip_bom(text);
-    let content = text.trim_end();
-    (!content.is_empty()).then(|| content.to_owned())
+    let content = normalize(&text);
+    (!content.is_empty()).then_some(content)
+}
+
+/// `text` as a file of supplied text reads: without leading byte-order marks
+/// and without trailing whitespace. Normalizing twice changes nothing.
+pub fn normalize(text: &str) -> String {
+    text.trim_start_matches('\u{feff}').trim_end().to_owned()
 }
 
 fn strip_bom(text: String) -> String {
@@ -57,4 +62,16 @@ fn strip_bom(text: String) -> String {
 pub fn edited_body(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize;
+
+    #[test]
+    fn normalizing_drops_every_leading_bom_so_it_is_idempotent() {
+        let once = normalize("\u{feff}\u{feff}text \u{feff}\n");
+        assert_eq!(once, "text \u{feff}");
+        assert_eq!(normalize(&once), once);
+    }
 }

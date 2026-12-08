@@ -12,6 +12,8 @@ pub mod config_inspect;
 pub mod confirm;
 pub mod cycle;
 pub mod document;
+pub mod draft;
+pub mod hook;
 pub mod initiative;
 pub mod initiative_update;
 pub mod issue;

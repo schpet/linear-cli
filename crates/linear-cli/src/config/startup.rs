@@ -88,6 +88,8 @@ pub struct StartupConfig {
     /// Ignored settings and their sources, never their values.
     pub retired_settings: Vec<RetiredSetting>,
     pub templates: crate::templates::TemplateConfig,
+    /// The global and project hooks, and what is wrong with any of them.
+    pub hooks: crate::hook::config::HookConfig,
     pub child_env: ChildEnvOverlay,
     pub network_env: NetworkEnv,
     /// Process PAGER value; dotenv files cannot set it either.
@@ -340,6 +342,13 @@ pub fn load_startup(
         Ok(templates) => templates,
         Err(error) => return fail(display, diagnostics, error),
     };
+    // A hook's problems stop only the writes it is on, not startup.
+    let hooks = crate::hook::config::load(
+        global.as_ref(),
+        project.as_ref(),
+        root.as_deref(),
+        process.inputs.env("HOME"),
+    );
     let inputs = OptionInputs {
         env: &process.inputs,
         dotenv: &dotenv,
@@ -408,6 +417,7 @@ pub fn load_startup(
             options,
             retired_settings,
             templates,
+            hooks,
             child_env,
             pager,
             cache_dir: crate::platform::markdown_assets::cache_root(
