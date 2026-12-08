@@ -2,6 +2,13 @@ use std::path::PathBuf;
 
 use super::*;
 
+/// A fixed instant for documents that measure relative times.
+fn now() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339("2026-09-25T12:00:00Z")
+        .expect("test instant")
+        .to_utc()
+}
+
 fn tier(path: &str, text: &str) -> ConfigTier {
     ConfigTier {
         path: PathBuf::from(path),
@@ -775,7 +782,10 @@ issue_view = '''{% for comment in issue.comments %}{% include "builtin/comment_i
         { "id": "malformed", "url": "https://linear.app/acme/issue/ENG-7/\n#comment-ba5ed001" },
     ]}});
     let mut text = String::new();
-    for part in config.render_view(&context, true).expect("formatted view") {
+    for part in config
+        .render_view(ViewDocument::Issue, &context, true, now(), 0)
+        .expect("formatted view")
+    {
         part.write_plain(&mut text);
     }
     assert_eq!(
@@ -823,7 +833,9 @@ row = '{{{{ format_project_name(issue.project) }}}}'
             config.render_issue_row("row", &context, true).expect("row"),
             styled
         );
-        let view = config.render_view(&context, true).expect("view");
+        let view = config
+            .render_view(ViewDocument::Issue, &context, true, now(), 0)
+            .expect("view");
         let mut text = String::new();
         for part in view {
             part.write_plain(&mut text);
@@ -904,7 +916,10 @@ row = '{{ hyperlink(issue.url, format_project_name(issue.project)) }}'
         "issue": {"url": issue_url, "project": {"name": "[Mobile]", "url": url}}
     });
     let mut text = String::new();
-    for part in config.render_view(&context, true).expect("labeled project") {
+    for part in config
+        .render_view(ViewDocument::Issue, &context, true, now(), 0)
+        .expect("labeled project")
+    {
         part.write_plain(&mut text);
     }
     assert_eq!(text, format!("Project: 📁 [\\[Mobile\\]](<{url}>)"));
@@ -1447,11 +1462,14 @@ issue_view = '''{% macro comments() %}{{ sections.comments }}{% endmacro %}{{ co
     let section = ViewSection::value("x".repeat(5 * 1024 * 1024), ViewSectionKind::Comments);
     let render = |copies| {
         config.render_view(
+            ViewDocument::Issue,
             &minijinja::context! {
                 sections => minijinja::context! { comments => section.clone() },
                 issue => minijinja::context! { priority => copies },
             },
             true,
+            now(),
+            0,
         )
     };
     let once = render(1).expect("a full fetched section fits");

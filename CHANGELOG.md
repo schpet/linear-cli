@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `issue history` shows an issue's timeline, oldest first: its creation, every change Linear recorded (status, assignee, priority, labels, project, cycle, parent, relations, attachments, description edits and more) and every comment, each with who made it and links to comments, related issues, projects and people. `--json` prints the issue with its raw `history` records and `comments`. The `issue_history` templates lay it out, and with experimental templates you can override the layout, each event, each change's wording, or how people are named
+- templates in issue views and history can use `link_or_text(url, text)` and the `datetime(style)` filter; every template can use `excerpt([max])` to shorten Markdown to one line
+
 ## [4.1.0] - 2026-12-08
 
 ### Added

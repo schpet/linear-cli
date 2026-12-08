@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use clap::CommandFactory;
 use minijinja::machinery::{Instruction, get_compiled_template};
 use minijinja::value::Serde;
-use minijinja::{AutoEscape, Environment, Template, UndefinedBehavior, Value, context};
+use minijinja::{AutoEscape, Environment, State, Template, UndefinedBehavior, Value, context};
 use serde::Serialize;
 
 use crate::config::ConfigTier;
@@ -14,6 +14,7 @@ use crate::platform::terminal_text;
 use crate::refs::IssueReference;
 
 mod display;
+mod functions;
 pub(crate) mod markdown;
 #[cfg(test)]
 pub use display::DisplaySpan;
@@ -27,15 +28,48 @@ pub(crate) const FORMAT_ISSUE_ID: &str = "format_issue_id";
 pub(crate) const FORMAT_COMMENT_ID: &str = "format_comment_id";
 const FORMAT_PROJECT_NAME: &str = "format_project_name";
 const ISSUE_VIEW: &str = "issue_view";
-fn is_view_slot(name: &str) -> bool {
-    matches!(
-        name,
+const ISSUE_HISTORY: &str = "issue_history";
+
+/// A Markdown document the CLI renders through templates. Each document's
+/// slots form a family: its shipped layout includes only its own partials.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ViewDocument {
+    Issue,
+    History,
+}
+
+impl ViewDocument {
+    const fn slot(self) -> &'static str {
+        match self {
+            Self::Issue => ISSUE_VIEW,
+            Self::History => ISSUE_HISTORY,
+        }
+    }
+
+    const fn builtin_slot(self) -> &'static str {
+        match self {
+            Self::Issue => "builtin/issue_view",
+            Self::History => "builtin/issue_history",
+        }
+    }
+}
+
+fn view_document(name: &str) -> Option<ViewDocument> {
+    match name {
         ISSUE_VIEW
-            | "issue_view_heading"
-            | "issue_view_metadata"
-            | "issue_view_description"
-            | "issue_view_footer"
-    )
+        | "issue_view_heading"
+        | "issue_view_metadata"
+        | "issue_view_description"
+        | "issue_view_footer" => Some(ViewDocument::Issue),
+        ISSUE_HISTORY | "issue_history_entry" | "issue_history_change" | "issue_history_person" => {
+            Some(ViewDocument::History)
+        }
+        _ => None,
+    }
+}
+
+fn is_view_slot(name: &str) -> bool {
+    view_document(name).is_some()
 }
 
 pub(crate) fn experimental_slot(name: &str) -> bool {
@@ -50,6 +84,13 @@ const BUILTIN_FORMAT_COMMENT_ID: &str = "builtin/format_comment_id";
 const BUILTIN_FORMAT_PROJECT_NAME: &str = "builtin/format_project_name";
 pub(crate) const EXPERIMENTAL_TEMPLATES_HINT: &str = "Pass `--experimental-templates` or set `templates = true` under `[experimental]` in your global or project config.";
 // Empty hooks still expose the inheritance block used by shipped templates.
+/// Template steps one render may take, so a runaway template stops instead of
+/// hanging the command.
+const FUEL: u64 = 1_000_000;
+/// Further steps a view gets for each entry it repeats over, such as an
+/// issue's history events, so long-lived issues render in full.
+const FUEL_PER_ENTRY: u64 = 20_000;
+
 const EMPTY_SKILL_HOOK: &str = "{% block content %}{% endblock %}";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,7 +216,13 @@ fn environment(experimental: bool) -> Environment<'static> {
         // A legacy partial can share a view slot's name. Resolve includes
         // inside the shipped view to its shipped components in stable mode.
         env.set_path_join_callback(|name, parent| {
-            if parent.strip_prefix("builtin/").is_some_and(is_view_slot) && is_view_slot(name) {
+            let family = view_document(name);
+            if family.is_some()
+                && parent
+                    .strip_prefix("builtin/")
+                    .and_then(view_document)
+                    .is_some_and(|parent| Some(parent) == family)
+            {
                 format!("builtin/{name}").into()
             } else {
                 name.into()
@@ -184,7 +231,7 @@ fn environment(experimental: bool) -> Environment<'static> {
     }
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     env.set_recursion_limit(50);
-    env.set_fuel(Some(1_000_000));
+    env.set_fuel(Some(FUEL));
     env.set_syntax(
         minijinja::syntax::SyntaxConfig::builder()
             .keep_trailing_newline(true)
@@ -198,6 +245,7 @@ fn environment(experimental: bool) -> Environment<'static> {
     env.add_filter("length", minijinja::filters::length);
     env.add_filter("indent", display::indent);
     env.add_filter("default", minijinja::filters::default);
+    env.add_filter("excerpt", functions::excerpt);
     env.add_test("defined", minijinja::tests::is_defined);
     if experimental {
         env.add_function("hyperlink", display::hyperlink);
@@ -701,25 +749,41 @@ impl TemplateConfig {
         }
     }
 
-    /// Render a Markdown document while preserving both block structure and link labels.
+    /// Render a Markdown document while preserving both block structure and
+    /// link labels. `now` is the instant relative times are measured from;
+    /// times display in the local zone.
     pub(crate) fn render_view(
         &self,
+        document: ViewDocument,
         context: &impl Serialize,
         styled: bool,
+        now: chrono::DateTime<chrono::Utc>,
+        entries: usize,
     ) -> Result<Vec<ViewPart>> {
         let name = if self.experimental {
-            ISSUE_VIEW
+            document.slot()
         } else {
-            "builtin/issue_view"
+            document.builtin_slot()
         };
         // Both display modes mark macro and block captures as safe. Reuse the
         // compiled templates, giving only this view the document formatter and
         // its presentation functions. Ordinary row and guide scopes stay distinct.
         let mut view = self.issue_display_environment.clone();
+        let entries = u64::try_from(entries).expect("an entry count fits in u64");
+        view.set_fuel(Some(
+            FUEL.saturating_add(entries.saturating_mul(FUEL_PER_ENTRY)),
+        ));
         view.set_formatter(display::format_view_value);
         view.add_function("markdown", display::markdown);
         view.add_function("label", display::label);
         view.add_function("hyperlink", display::hyperlink);
+        view.add_function("link_or_text", functions::link_or_text);
+        view.add_filter(
+            "datetime",
+            move |state: &State, value: &str, style: &str| {
+                functions::datetime(state, value, style, now, &chrono::Local)
+            },
+        );
         view.get_template(name)
             .and_then(|template| display::render_markdown(&template, context, styled))
             .map_err(|error| engine_error(error, name, &self.entries))
@@ -803,13 +867,65 @@ fn context_fields(name: &str) -> Option<&'static [&'static str]> {
         FORMAT_ISSUE_ID => Some(&["issue"]),
         FORMAT_COMMENT_ID => Some(&["issue", "comment"]),
         FORMAT_PROJECT_NAME => Some(&["project"]),
-        name if is_view_slot(name) => Some(&[
+        name if view_document(name) == Some(ViewDocument::Issue) => Some(&[
             "issue",
             "display",
             "sections",
             "terminal",
             "markdown",
             "label",
+            "link_or_text",
+            FORMAT_ISSUE_ID,
+            FORMAT_COMMENT_ID,
+            FORMAT_PROJECT_NAME,
+        ]),
+        // Each history partial sees the loop variables its caller binds.
+        ISSUE_HISTORY => Some(&[
+            "issue",
+            "events",
+            "terminal",
+            "markdown",
+            "label",
+            "link_or_text",
+            FORMAT_ISSUE_ID,
+            FORMAT_COMMENT_ID,
+            FORMAT_PROJECT_NAME,
+        ]),
+        "issue_history_entry" => Some(&[
+            "issue",
+            "events",
+            "event",
+            "terminal",
+            "markdown",
+            "label",
+            "link_or_text",
+            FORMAT_ISSUE_ID,
+            FORMAT_COMMENT_ID,
+            FORMAT_PROJECT_NAME,
+        ]),
+        "issue_history_change" => Some(&[
+            "issue",
+            "events",
+            "event",
+            "change",
+            "terminal",
+            "markdown",
+            "label",
+            "link_or_text",
+            FORMAT_ISSUE_ID,
+            FORMAT_COMMENT_ID,
+            FORMAT_PROJECT_NAME,
+        ]),
+        "issue_history_person" => Some(&[
+            "issue",
+            "events",
+            "event",
+            "change",
+            "person",
+            "terminal",
+            "markdown",
+            "label",
+            "link_or_text",
             FORMAT_ISSUE_ID,
             FORMAT_COMMENT_ID,
             FORMAT_PROJECT_NAME,

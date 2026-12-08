@@ -31,6 +31,21 @@ pub enum IssueCommand {
     /// `linear config get templates.issue_view --defaults`.
     #[command(alias = "v", after_long_help = ISSUE_REFERENCES)]
     View(IssueView),
+    /// Show an issue's history: who changed what, and when
+    ///
+    /// A timeline, oldest first: the issue's creation, every change Linear
+    /// recorded (status, assignee, priority, labels, project, cycle, parent,
+    /// relations, attachments, description edits and more) and every comment,
+    /// with links to comments, related issues, projects and people.
+    ///
+    /// The issue_history template lays out the timeline, issue_history_entry
+    /// each event, issue_history_change each change and issue_history_person
+    /// each person or bot; with experimental templates enabled, override any
+    /// of them. Inspect the shipped templates
+    /// with `linear config get templates.issue_history --defaults`. Piped,
+    /// the timeline is Markdown with links.
+    #[command(after_long_help = ISSUE_REFERENCES)]
+    History(IssueHistory),
     /// Create an issue
     #[command(after_long_help = LINEAR_MARKDOWN)]
     Create(IssueCreate),
@@ -488,6 +503,24 @@ pub struct IssueView {
     /// draw no images inline)
     #[arg(long)]
     pub no_download: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct IssueHistory {
+    /// Issue ID like ENG-123, a URL, @git or @jj
+    #[arg(value_name = "ISSUE")]
+    pub issue_id: IssueRef,
+    /// Leave out comments
+    #[arg(long)]
+    pub no_comments: bool,
+    /// Do not page long output
+    #[arg(long)]
+    pub no_pager: bool,
+    /// Print JSON: the issue with its `history` records and `comments`, each
+    /// oldest first, in Linear's field names (`comments` is left out with
+    /// --no-comments)
+    #[arg(long, short)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

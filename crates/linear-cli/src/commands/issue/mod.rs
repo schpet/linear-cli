@@ -10,6 +10,7 @@ mod delete;
 mod describe;
 mod details;
 mod filter;
+mod history;
 pub(crate) mod id;
 pub(crate) mod lifecycle;
 mod link;
@@ -62,6 +63,7 @@ pub fn run(ctx: &Ctx, command: &IssueCommand) -> Result<()> {
             IssueJjCommand::Start(args) => vcs_start::run_jj(ctx, args),
         },
         IssueCommand::View(args) => view::run(ctx, args),
+        IssueCommand::History(args) => history::run(ctx, args),
         IssueCommand::Describe(args) => describe::run(ctx, args),
         IssueCommand::Gh(args) => match &args.command {
             IssueGhCommand::PullRequest(args) => pull_request::run(ctx, args),

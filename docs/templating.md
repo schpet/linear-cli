@@ -1,10 +1,10 @@
 # Templates
 
-MiniJinja templates customize the agent guide, commit descriptions, and pull requests. Experimental templates also customize issue views, identifiers, project names and list rows. Put templates in your global Linear config for personal defaults, or the selected project config to share repository conventions.
+MiniJinja templates customize the agent guide, commit descriptions, and pull requests. Experimental templates also customize issue views, issue history, identifiers, project names and list rows. Put templates in your global Linear config for personal defaults, or the selected project config to share repository conventions.
 
 ## Experimental templates
 
-Custom issue views (`issue_view` and its heading, metadata, description, and footer), issue and comment ID templates (`format_issue_id` and `format_comment_id`), project name templates (`format_project_name`), named rows (`--format`), `hyperlink` in user templates, and native macros and call blocks are experimental. They require an opt-in and may change or be removed in a minor release. Built-in issue, comment and project links, `--columns`, and existing guide, commit, and pull request templates are available by default. Includes, inheritance, and imports of exported values also work by default.
+Custom issue views (`issue_view` and its heading, metadata, description, and footer), issue history (`issue_history` and its entry, change, and person partials), issue and comment ID templates (`format_issue_id` and `format_comment_id`), project name templates (`format_project_name`), named rows (`--format`), `hyperlink` in user templates, and native macros and call blocks are experimental. They require an opt-in and may change or be removed in a minor release. Built-in issue, comment and project links, `--columns`, and existing guide, commit, and pull request templates are available by default. Includes, inheritance, and imports of exported values also work by default.
 
 Enable experimental templates for a single invocation with the global flag.
 
@@ -79,6 +79,7 @@ Use distinct names for partials and template slots. The `skill_` and `guide_` pr
 | `format_comment_id` (experimental override) | Each visible comment or reply header in the built-in `issue view` thread layout | [`comment`, `issue: Issue ID`](#comment-identifiers-and-links) |
 | `format_project_name` (experimental override) | Project names in issue metadata, the project list, and project view headings and relations | [`project: Project name and URL`](#project-names-and-links) |
 | `issue_view`, `issue_view_heading`, `issue_view_metadata`, `issue_view_description`, `issue_view_footer` (experimental overrides) | Each issue in the Markdown or terminal view | [`issue`, `display`, `sections`, `terminal`](#issue-view) |
+| `issue_history`, `issue_history_entry`, `issue_history_change`, `issue_history_person` (experimental overrides) | The `issue history` timeline, each of its events, each change in an event, and each person or bot named | [`issue`, `events`, `terminal`, and the lexical `event`, `change` and `person`](#issue-history) |
 | `commit_description` | `issue describe` and `issue jj start` | [`issue: Issue`, `references: Boolean`, `linkage: String`](#commit-and-pull-request-fields) |
 | `pr_title`, `pr_body`, `pr_issue_links` | Generated PR title and body, including the reusable issue-link block | [`issues: List<Issue>`, `description: String`, `references: Boolean`, `linkage: String`, `issue_clause: String`](#commit-and-pull-request-fields) |
 | A `[template-aliases]` entry selected with experimental `--format NAME` | Each result from `issue mine` or `issue query`, including `--search` | [`issue: Issue row`](#issue-row-fields) |
@@ -161,6 +162,66 @@ All five templates receive the same context.
 If you customized an earlier experimental issue view, replace `display.lifecycle_banner` and `display.lifecycle_state_suffix` with conditions on `display.lifecycle.kind`. The built-in `issue_view_metadata` shows both forms and handles deleted issues with no date.
 
 The detail object includes `identifier`, `title`, `url`, `branchName`, `priority`, `state`, `team`, and `createdAt` / `updatedAt`. Nullable fields include `description`, `trashed`, `archivedAt`, `assignee`, `delegate`, `creator`, `project`, `projectMilestone`, `cycle`, and `parent`. Collections are direct lists: `labels`, `children`, `relations`, `inverseRelations`, `attachments`, `documents`, and `comments`. `relations` holds every relation this issue has to another (`relatedIssue`), and `inverseRelations` every relation another issue has to this one (`issue`). Both include every type and finished issues; `display.blocks` and `display.blocked_by` are their filtered views. Use `linear issue view DEMO-42 --json` with an issue you can access to inspect the nested fields. In a custom loop, `issue.comments` contains the fetched comments including resolved threads. Use `sections.comments` for the command’s thread grouping and visibility rules.
+
+### Issue history
+
+`linear issue history` renders one issue's timeline as a Markdown document, like the [issue view](#issue-view): the same `markdown()`, `label()`, `hyperlink()` and formatter functions apply, and the CLI handles paging. In a pipe the document keeps its links as Markdown links, so `[commented](<https://linear.app/…#comment-…>)` reaches a reader or agent; a terminal shows them as terminal links when color is on.
+
+Four templates share the work. Inspect them with `linear config get templates.issue_history --defaults` (or `_entry`, `_change`, `_person`).
+
+| Template | Renders | Lexical values from its caller |
+|---|---|---|
+| `issue_history` | The heading, one `## YYYY-MM-DD` heading per local day, each event, and on a terminal the footer | — |
+| `issue_history_entry` | One event: its local time, who, and what | `event` |
+| `issue_history_change` | One change of a history record, as a phrase | `event`, `change` |
+| `issue_history_person` | A person, bot or external user | `person` (an [actor](#issue-history)) |
+
+Every template receives these values.
+
+| Value | Contents |
+|---|---|
+| `issue` | `id`, `identifier`, `title`, `url` (`none` unless it is a web URL), `workspace_url_key`, `createdAt`, and `creator` (an actor: the creator, external creator or integration, or `none`). Pass it to `format_issue_id`. |
+| `events` | The timeline, oldest first. Events at the same instant are ordered creation, history record, comment, thread resolution. |
+| `terminal` | Boolean. True when stdout is a terminal. |
+
+Each event has these fields.
+
+| Field | Contents |
+|---|---|
+| `kind` | `created` (from the issue's `createdAt` and creator), `history` (one Linear history record), `comment` (a comment or reply), or `thread_resolved` (the resolution Linear currently records for a thread, at its `resolvedAt`). |
+| `id` | The record's or comment's ID; `none` for `created`. |
+| `createdAt` | RFC 3339 instant in UTC. Format it with `datetime`. |
+| `actor` | Who did it: `kind` (`user`, `bot`, `external` or `unknown`), `id`, `name` (display name, else name), `url` (a user's profile), `bot_type` and `on_behalf_of` (a bot's `type` and the person it acted for). History records name their `actor`, else their `botActor`, else the first person credited with a description edit; comments and the issue's creation their user, external user, then bot. |
+| `changes` | For `history`, the facts the record carries, in a fixed order; never empty. Empty for other kinds. |
+| `history` | For `history`, the record exactly as `--json` prints it, for fields the changes do not cover. |
+| `comment` | For `comment` and `thread_resolved`, the comment (the thread's first comment for a resolution): `id`, `body` (Markdown), `quotedText`, `createdAt`, `editedAt`, `url` (its permalink), `parent` (`{id}` for a reply, else `none`) and `resolvedAt`. |
+| `resolving_comment` | For `thread_resolved`, the comment that resolved the thread when Linear names one, else `none`. |
+
+Each change has a `type`.
+
+| `type` | Fields |
+|---|---|
+| `transition` | `field`, `from`, `to`, `from_id`, `to_id`, `automatic`. `field` is `state`, `assignee`, `delegate`, `priority`, `estimate`, `due_date`, `title`, `project`, `milestone`, `cycle`, `parent`, `team`, `sla_type`, `sla_started_at`, `sla_breaches_at` or `sla_breached`. `from` and `to` are Linear's values: a state (`name`, `type`), an actor for people, a number, a `YYYY-MM-DD` date, a string, a cycle (`number`, `name`), an issue (`identifier`, `title`, `url`, `workspace_url_key`), a team (`key`, `name`), a project (`name`, `url`) or a milestone (`name`). `none` on one side means unset; `none` with its `*_id` set means Linear no longer shows it. `automatic` is true for a status Linear changed on its own. Compare with `== none`, since `0` and `false` are values. |
+| `labels`, `releases` | `added` and `removed`, each a list of `id`, `name`, `color` (labels) and `url` (releases). `name` is `none` for one Linear no longer shows. |
+| `relation` | `action` (`added`, `removed`, `resolved` when closing an issue ended a block, `reopened` when reopening one restored it, or `changed`), `relation` from this issue's side (`blocks`, `blocked_by`, `related`, `duplicate_of`, `duplicated_by`, or `unknown`), Linear's two-letter `code`, and `issue` (`identifier` with a `url` in this workspace). |
+| `attachment` | `id` and `attachment` (`title`, `url`, `sourceType`), or `attachment` `none` when Linear no longer shows it. |
+| `description` | `editors`, the actors Linear credits with the edit. The shipped wording names those other than the event's actor. |
+| `archived` | `archived` (false for unarchived) and `automatic`. |
+| `trashed` | `trashed` (false for restored from the trash). |
+| `auto_closed` | Linear closed the issue on its own without a status in the record. |
+| `converted_to_project` | `id` and `project`. |
+| `other` | A record none of the selected fields explains: `keys` lists what Linear's `changes` names besides `changedAt`, if anything. Triage, import and customer-request fields are not selected; `--json` shows each record's `changes`. |
+
+For example, to list only status changes as `date: from → to`:
+
+```toml
+[experimental]
+templates = true
+
+[templates]
+issue_history = '''{% for event in events %}{% for change in event.changes if change.type == "transition" and change.field == "state" %}- {{ event.createdAt | datetime("date") }}: {{ change.from.name if change.from != none else "none" }} → {{ change.to.name if change.to != none else "none" }}
+{% endfor %}{% endfor %}'''
+```
 
 ### Commit and pull request fields
 
@@ -470,6 +531,7 @@ With [experimental templates](#experimental-templates) enabled, macros accept po
 | `format_issue_id(issue: Issue?) → Content` (experimental issue views and named rows) | Renders the [configured issue ID](#issue-identifiers-and-links). Pass an issue with `identifier` and optional `url`, or `none` for an empty label. |
 | `format_comment_id(comment: Comment?, issue: Issue?) → Content` (experimental issue views and named rows) | Renders the [configured comment ID](#comment-identifiers-and-links) from a comment and its enclosing issue. Issue views supply `issue.comments`. List rows do not fetch comments. Passing `none` for either argument gives an empty label. |
 | `format_project_name(project: Project?) → Content` (experimental issue views and named rows) | Renders the [configured project name](#project-names-and-links) with its hyperlinks. Pass a project with `name` and optional `url`, or `none` for an empty label. |
+| `link_or_text(url: String?, text: Content) → Content` (issue views and history) | `hyperlink(url, text)` when `url` is a nonempty string, and `text` alone when it is `none` or empty. A nonempty URL must be valid. |
 | `fail(message: String)` | Stops rendering with the given message. |
 
 `Content` accepts a string or rendered template content, such as the result of a macro. Printing or concatenating that content preserves its links. Wrapping it in another `hyperlink` gives the whole visible label the outer destination. To measure or transform an identifier, operate on the string first, as in `hyperlink(issue.url, issue.identifier | lower)`.
@@ -478,6 +540,8 @@ With [experimental templates](#experimental-templates) enabled, macros accept po
 |---|---|---|
 | `url \| project_app_url` (experimental display templates) | Converts a canonical Linear project URL to its desktop URL, preserving the workspace, project path, query and fragment. Returns `none` without a project target. | — |
 | `url \| comment_app_url` (experimental display templates) | Converts a canonical Linear issue-comment URL to its desktop URL, or returns `none` when there is no app target. Preserves the path, query, and comment anchor. | — |
+| `value \| datetime(style)` (issue views and history) | Formats an RFC 3339 instant in the local time zone: `"date"` (`2026-09-25`), `"time"` (`14:03`), `"datetime"` (`2026-09-25 14:03`), `"relative"` (as the CLI shows times elsewhere: `5 minutes ago`, then the date after a week) or `"iso"` (the UTC instant). Other styles are errors. | — |
+| `text \| excerpt([max])` | Markdown text as one line of plain text, cut to `max` characters (default 100, at most 1000) with `…` when longer. | — |
 | `value \| trim([chars])` | String with leading and trailing whitespace removed, or the characters in `chars` removed from the ends. | — |
 | `value \| upper`, `value \| lower` | Uppercase or lowercase string. | — |
 | `items \| join([separator[, attribute]])` | String made by joining items or a field from each item. The separator defaults to `""`. `attribute` can be a dotted path. | `d` for the separator, `attribute` for the field or path. For example, `issues \| join(d=", ", attribute="identifier")`. |
