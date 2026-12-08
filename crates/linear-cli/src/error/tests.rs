@@ -53,4 +53,5 @@ fn the_class_survives_context_hints_and_message_changes() {
     assert_eq!(Error::auth("No credentials configured").exit_code(), 4);
     assert_eq!(Error::reported(Failure::Unavailable).exit_code(), 5);
     assert_eq!(Error::invalid("bad").failure(), None);
+    assert_eq!(Error::refused("no").exit_code(), 6);
 }

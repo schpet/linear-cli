@@ -15,6 +15,7 @@ mod config;
 mod ctx;
 mod error;
 mod graphql;
+mod hook;
 mod platform;
 mod refs;
 mod templates;

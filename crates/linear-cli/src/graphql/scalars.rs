@@ -84,6 +84,22 @@ impl From<NaiveDate> for TimelessDate {
 
 cynic::impl_scalar!(TimelessDate, schema::TimelessDate);
 
+// No `format: date`: chrono prints years past 9999 with a sign, which that
+// format would reject.
+impl schemars::JsonSchema for TimelessDate {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "TimelessDate".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "description": "A date, YYYY-MM-DD" })
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+}
+
 /// The `JSON` scalar: arbitrary values as *stringified* JSON.
 ///
 /// On the wire this is a JSON string whose content is itself JSON text. The
@@ -91,6 +107,20 @@ cynic::impl_scalar!(TimelessDate, schema::TimelessDate);
 #[derive(cynic::Scalar, Clone, Debug, PartialEq, Eq)]
 #[cynic(graphql_type = "JSON")]
 pub struct Json(pub String);
+
+impl schemars::JsonSchema for Json {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Json".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "description": "JSON text, as a string" })
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+}
 
 /// The `JSONObject` scalar: arbitrary values as *embedded* JSON.
 ///

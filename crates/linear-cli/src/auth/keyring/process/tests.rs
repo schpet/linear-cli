@@ -396,3 +396,17 @@ fn a_failed_store_never_repeats_the_secret_the_tool_echoed() {
         assert!(shown.contains("<redacted>"), "{shown}");
     }
 }
+
+#[test]
+fn a_tool_that_exits_before_reading_all_its_input_fails() {
+    let tool = FakeTool::new("exit 0");
+    let input = vec![b'x'; 4 * 1024 * 1024];
+    let error = tool
+        .tool("fake")
+        .run(&[], Some(&input))
+        .expect_err("input was not delivered");
+    assert!(
+        matches!(&error, ExchangeError::Io(error) if error.kind() == io::ErrorKind::BrokenPipe),
+        "{error:?}"
+    );
+}

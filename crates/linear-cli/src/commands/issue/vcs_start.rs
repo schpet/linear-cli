@@ -8,9 +8,12 @@ use std::process::Command;
 use serde::Deserialize;
 
 use crate::{
-    cli::issue::{IssueGitStart, IssueJjStart},
+    cli::{
+        HookArgs,
+        issue::{IssueGitStart, IssueJjStart},
+    },
     commands::{
-        issue::transition::{self, Outcome, Settled, Verb},
+        issue::transition::{self, Outcome, Plan, Settled, Verb},
         json::quoted,
     },
     ctx::Ctx,
@@ -30,14 +33,16 @@ pub fn run_git(ctx: &Ctx, args: &IssueGitStart) -> Result<()> {
         branch: args.branch.as_deref(),
         from_ref: args.from_ref.as_deref(),
     };
-    super::start::target(ctx, &args.target)
-        .and_then(|identifier| work_on(ctx, identifier, prepare))
+    crate::hook::check_skips(ctx, &args.hook, crate::hook::Op::IssueUpdate)
+        .and_then(|()| super::start::target(ctx, &args.target))
+        .and_then(|identifier| work_on(ctx, identifier, prepare, &args.hook))
         .context("Failed to start issue with git")
 }
 
 pub fn run_jj(ctx: &Ctx, args: &IssueJjStart) -> Result<()> {
-    super::start::target(ctx, &args.target)
-        .and_then(|identifier| work_on(ctx, identifier, Prepare::Jj))
+    crate::hook::check_skips(ctx, &args.hook, crate::hook::Op::IssueUpdate)
+        .and_then(|()| super::start::target(ctx, &args.target))
+        .and_then(|identifier| work_on(ctx, identifier, Prepare::Jj, &args.hook))
         .context("Failed to start issue with jj")
 }
 
@@ -60,10 +65,20 @@ impl Prepare<'_> {
     }
 }
 
+/// What starting the issue will do, once the hooks approve it.
+enum Approved {
+    Settled(Outcome),
+    Pending {
+        write: Box<crate::hook::Prepared<crate::graphql::operations::issue::UpdateIssueVariables>>,
+        to: String,
+    },
+}
+
 /// Switches the working copy to the issue (a git branch or a jj change), then
-/// starts the issue. The working copy is never rolled back when the status
-/// change fails.
-fn work_on(ctx: &Ctx, identifier: String, prepare: Prepare<'_>) -> Result<()> {
+/// starts the issue. The hooks approve the status change before the working
+/// copy is touched, and a dry run stops there. The working copy is never
+/// rolled back when the status change fails.
+fn work_on(ctx: &Ctx, identifier: String, prepare: Prepare<'_>, hook: &HookArgs) -> Result<()> {
     let client = ctx.client()?;
     let issue = ctx.spin(
         true,
@@ -72,6 +87,20 @@ fn work_on(ctx: &Ctx, identifier: String, prepare: Prepare<'_>) -> Result<()> {
     let lifecycle = super::lifecycle::Lifecycle::of(issue.trashed, issue.archived_at);
     lifecycle.ensure_not_deleted(&issue.identifier)?;
     lifecycle.warn(ctx, &issue.identifier)?;
+    let plan = ctx.spin(true, transition::plan(client, Verb::Start, &issue))?;
+    let approved = match plan {
+        Plan::Settled { why, state } if hook.dry_run => {
+            return transition::no_change(ctx, Verb::Start, &issue.identifier, why, &state);
+        }
+        Plan::Settled { why, state } => Approved::Settled(Outcome::Unchanged { why, state }),
+        Plan::Pending { update, to } => match transition::approve(ctx, hook, *update)? {
+            Some(write) => Approved::Pending {
+                write: Box::new(write),
+                to,
+            },
+            None => return Ok(()),
+        },
+    };
     let repo = Repo {
         ctx,
         kind: prepare.kind(),
@@ -97,9 +126,14 @@ fn work_on(ctx: &Ctx, identifier: String, prepare: Prepare<'_>) -> Result<()> {
             repo.jj_describe(&prepared, description)?;
         }
     }
-    let outcome = ctx
-        .spin(true, transition::apply(client, Verb::Start, &issue))
-        .map_err(|error| prepared(error, prepare.kind(), &issue.identifier))?;
+    let outcome = match approved {
+        Approved::Settled(outcome) => outcome,
+        Approved::Pending { write, to } => {
+            ctx.spin(true, transition::send(client, *write))
+                .map_err(|error| prepared(error, prepare.kind(), &issue.identifier))?;
+            Outcome::Moved { to }
+        }
+    };
     ctx.print(status_line(&issue, &outcome))
 }
 

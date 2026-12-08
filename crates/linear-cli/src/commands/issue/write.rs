@@ -3,7 +3,11 @@ use crate::refs::team::ResolvedTeam;
 use crate::{
     cli::values::UserRef,
     error::Error,
-    graphql::{edit::Edit, operations::issue::IssueUpdateInput},
+    graphql::{
+        edit::Edit,
+        operations::issue::{CreateIssueVariables, UpdateIssueVariables},
+    },
+    hook::Prepared,
     platform::prompt::{Choice, Text},
 };
 use std::future::Future;
@@ -214,12 +218,11 @@ pub trait Backend: Clone + Send + 'static {
     ) -> impl Future<Output = Result<Option<String>, Error>> + Send;
     fn create(
         &self,
-        input: super::create::Input,
+        write: Prepared<CreateIssueVariables>,
     ) -> impl Future<Output = Result<Created, Error>> + Send;
     fn update(
         &self,
-        id: String,
-        input: IssueUpdateInput,
+        write: Prepared<UpdateIssueVariables>,
     ) -> impl Future<Output = Result<Updated, Error>> + Send;
 }
 /// The questions issue creation asks, so tests can answer them.

@@ -1,16 +1,19 @@
 //! `issue start`, `issue complete` and `issue cancel`: move an issue to the
 //! status of a type, the way Linear's own automations do. Nothing here
 //! touches the repository.
+use crate::cli::HookArgs;
 use crate::cli::issue::IssueTransition;
 use crate::cli::values::IssueRef;
 use crate::client::LinearClient;
 use crate::commands::json::quoted;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
+use crate::graphql::edit::Edit;
 use crate::graphql::operations::issue::{
-    IssueTransitionDetails, UpdateIssueState, UpdateIssueStateVariables,
+    IssueTransitionDetails, IssueUpdateInput, UpdateIssueState, UpdateIssueVariables,
 };
 use crate::graphql::operations::team::WorkflowState;
+use crate::hook::{Op, Prepared};
 use crate::platform::terminal_text::single_line;
 
 /// The status move a command asks for.
@@ -153,12 +156,25 @@ fn destination(
     }
 }
 
-/// Moves `issue` as `verb` asks, unless it is settled where it is.
-pub(super) async fn apply(
+/// What `verb` would do to an issue, worked out without changing it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Plan {
+    /// The issue keeps its status: there is no write, so no hook runs.
+    Settled { why: Settled, state: String },
+    /// The update that moves it, for the hooks to approve, and the name of
+    /// the status it moves to.
+    Pending {
+        update: Box<UpdateIssueVariables>,
+        to: String,
+    },
+}
+
+/// Whether `verb` would move `issue`, and the update that would.
+pub(super) async fn plan(
     client: &LinearClient,
     verb: Verb,
     issue: &IssueTransitionDetails,
-) -> Result<Outcome> {
+) -> Result<Plan> {
     let identifier = &issue.identifier;
     super::lifecycle::Lifecycle::of(issue.trashed, issue.archived_at)
         .ensure_not_deleted(identifier)?;
@@ -172,7 +188,7 @@ pub(super) async fn apply(
         ))
     })?;
     if let Some(why) = settled(verb, current) {
-        return Ok(Outcome::Unchanged {
+        return Ok(Plan::Settled {
             why,
             state: issue.state.name.clone(),
         });
@@ -180,22 +196,66 @@ pub(super) async fn apply(
     let team = &issue.team.key;
     let states = crate::refs::workflow_states::fetch(client, team.clone()).await?;
     let state = destination(verb, team, identifier, states)?;
-    let response: std::result::Result<UpdateIssueState, _> = client
-        .mutate(UpdateIssueStateVariables {
-            issue_id: identifier.clone(),
-            state_id: state.id.inner().to_owned(),
-        })
-        .await;
+    Ok(Plan::Pending {
+        update: Box::new(UpdateIssueVariables {
+            id: identifier.clone(),
+            input: IssueUpdateInput {
+                state_id: Edit::Set(state.id.inner().to_owned()),
+                ..IssueUpdateInput::default()
+            },
+        }),
+        to: state.name,
+    })
+}
+
+/// Runs the hooks on a pending move. `None` when `--dry-run` printed it
+/// instead.
+pub(super) fn approve(
+    ctx: &Ctx,
+    hook: &HookArgs,
+    update: UpdateIssueVariables,
+) -> Result<Option<Prepared<UpdateIssueVariables>>> {
+    crate::hook::preflight(ctx, hook, Op::IssueUpdate)?;
+    crate::hook::prepare_issue(ctx, hook, update)
+}
+
+/// Sends the move the hooks approved.
+pub(super) async fn send(
+    client: &LinearClient,
+    write: Prepared<UpdateIssueVariables>,
+) -> Result<()> {
+    let variables = write.into_inner();
+    let identifier = variables.id.clone();
+    let response: std::result::Result<UpdateIssueState, _> = client.mutate(variables).await;
     let response = match response {
         Ok(response) => response,
         Err(failure) => {
-            return Err(super::lifecycle::write_error(client, &[identifier], failure).await);
+            return Err(super::lifecycle::write_error(client, &[&identifier], failure).await);
         }
     };
     if !response.issue_update.success {
         return Err(Error::new("Linear did not update the issue"));
     }
-    Ok(Outcome::Moved { to: state.name })
+    Ok(())
+}
+
+/// For `--dry-run` on an issue that keeps its status: says so on stderr,
+/// as there is no write to print.
+pub(super) fn no_change(
+    ctx: &Ctx,
+    verb: Verb,
+    identifier: &str,
+    why: Settled,
+    state: &str,
+) -> Result<()> {
+    let state = single_line(state);
+    let reason = match why {
+        Settled::Already => format!("is already {} ({state})", verb.target()),
+        Settled::Closed => format!("is closed ({state}) and would not be started"),
+    };
+    ctx.eprint(format!(
+        "No change: issue {identifier} {reason}, so there is no write to preview.\n"
+    ))
 }
 
 /// The line that reports `outcome` on stdout.
@@ -220,24 +280,39 @@ pub(super) fn report(verb: Verb, identifier: &str, outcome: &Outcome) -> String 
     }
 }
 
-/// Fetches the issue `identifier` names, moves it, and reports the result.
-pub(super) fn run_for(ctx: &Ctx, verb: Verb, identifier: String) -> Result<()> {
+/// Fetches the issue `identifier` names, moves it once the hooks approve,
+/// and reports the result.
+pub(super) fn run_for(ctx: &Ctx, verb: Verb, identifier: String, hook: &HookArgs) -> Result<()> {
     let client = ctx.client()?;
-    let (issue, outcome) = ctx.spin(true, async {
+    let (issue, plan) = ctx.spin(true, async {
         let issue = super::details::fetch_for_transition(client, identifier).await?;
-        let outcome = apply(client, verb, &issue).await?;
-        Ok::<_, Error>((issue, outcome))
+        let plan = plan(client, verb, &issue).await?;
+        Ok::<_, Error>((issue, plan))
     })?;
+    let outcome = match plan {
+        Plan::Settled { why, state } if hook.dry_run => {
+            return no_change(ctx, verb, &issue.identifier, why, &state);
+        }
+        Plan::Settled { why, state } => Outcome::Unchanged { why, state },
+        Plan::Pending { update, to } => {
+            let Some(write) = approve(ctx, hook, *update)? else {
+                return Ok(());
+            };
+            ctx.spin(true, send(client, write))?;
+            Outcome::Moved { to }
+        }
+    };
     ctx.print(report(verb, &issue.identifier, &outcome))
 }
 
 /// `issue complete` and `issue cancel`.
 pub fn run(ctx: &Ctx, verb: Verb, args: &IssueTransition) -> Result<()> {
-    named(ctx, verb, &args.issue_id).context(verb.failure())
+    named(ctx, verb, &args.issue_id, &args.hook).context(verb.failure())
 }
 
-fn named(ctx: &Ctx, verb: Verb, input: &IssueRef) -> Result<()> {
-    run_for(ctx, verb, super::require(ctx, input)?)
+fn named(ctx: &Ctx, verb: Verb, input: &IssueRef, hook: &HookArgs) -> Result<()> {
+    crate::hook::check_skips(ctx, hook, Op::IssueUpdate)?;
+    run_for(ctx, verb, super::require(ctx, input)?, hook)
 }
 
 #[cfg(test)]

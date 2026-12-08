@@ -9,6 +9,7 @@
   - `cargo test --locked --workspace`
 - run the cli from source with `just dev <args>` (`cargo run -- <args>`)
 - `just sync-schema` refreshes `graphql/schema.graphql` from linear's api
+- `docs/hook.schema.json` is `linear hook schema`, derived from the types in `src/hook/protocol.rs` and the mutation inputs they hold. after changing one, run `just hook-schema`; a test fails while the file is stale
 - `crates/linear-cli/src/templates/defaults.toml` owns the agent guide prose and recipes. its command list, exit statuses and markdown rules come from the cli, and a test parses every example in the rendered builtin guide. after changing commands or flags, fix any recipe or note in it that is now wrong, and keep `--help` text complete: the guide sends agents to help for everything else. preview without local preferences with `just dev skill show --builtin`
 - `skills/linear-cli/SKILL.md` is the stub that `linear skill setup` installs and skills.sh distributes. it is compiled into the binary and recognized by its exact bytes. if you change it after a release has shipped it, keep the released text in a file beside `src/commands/skill/plan.rs` and add it to `Stubs::SHIPPED.previous` there, or every installed copy turns from an update into a conflict
 - `crates/linear-cli/src/commands/skill/hooks.rs` identifies installed startup hooks by their exact command and definition. keep shipped command forms working; if a released definition changes, recognize and migrate its previous form instead of treating it as a user edit or adding a second hook

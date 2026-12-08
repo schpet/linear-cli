@@ -116,28 +116,52 @@ struct TempFile(PathBuf);
 
 impl TempFile {
     fn create(root: &Path) -> Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        loop {
-            let path = root.join(format!(
-                "linear-{}-{}.md",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            match options.open(&path) {
-                Ok(mut file) => {
-                    file.flush().map_err(temp_error)?;
-                    return Ok(Self(path));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(temp_error(error)),
-            }
+        let (path, mut file) = create_private(root, "linear").map_err(temp_error)?;
+        let temp = Self(path);
+        file.flush().map_err(temp_error)?;
+        Ok(temp)
+    }
+}
+
+/// A new file in `root` named `<prefix>-<pid>-<n>.md`, created exclusively
+/// and, on Unix, readable and writable by the user alone.
+fn create_private(root: &Path, prefix: &str) -> std::io::Result<(PathBuf, fs::File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let path = root.join(format!(
+            "{prefix}-{}-{}.md",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Keeps `text` in a new private file in the temporary directory, which
+/// outlives this process, and returns its path. A partly written file is
+/// removed.
+pub fn save_draft(text: &str) -> std::io::Result<PathBuf> {
+    let (path, mut file) = create_private(&std::env::temp_dir(), "linear-draft")?;
+    match file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        Ok(()) => Ok(path),
+        Err(error) => {
+            // Best effort: the error being reported matters more.
+            let _ignored = fs::remove_file(&path);
+            Err(error)
         }
     }
 }

@@ -83,6 +83,9 @@ pub enum ErrorKind {
     Exit(NonZeroU8),
     /// Stdout was closed by its reader: stop quietly with success.
     BrokenPipe,
+    /// A pre-write hook refused the write: reported like
+    /// [`ErrorKind::Failed`], exit status 6.
+    Refused,
 }
 
 pub struct Error {
@@ -138,6 +141,11 @@ impl Error {
         )
     }
 
+    /// A pre-write hook refused the write; see [`ErrorKind::Refused`].
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self::with_kind(ErrorKind::Refused, message.into())
+    }
+
     pub fn cancelled() -> Self {
         Self::with_kind(ErrorKind::Cancelled, "Cancelled".to_owned())
     }
@@ -172,7 +180,8 @@ impl Error {
             | ErrorKind::Usage(_)
             | ErrorKind::Cancelled
             | ErrorKind::Exit(_)
-            | ErrorKind::BrokenPipe => None,
+            | ErrorKind::BrokenPipe
+            | ErrorKind::Refused => None,
         }
     }
 
@@ -224,6 +233,7 @@ impl Error {
             ErrorKind::Cancelled => 130,
             ErrorKind::Exit(status) => status.get(),
             ErrorKind::BrokenPipe => 0,
+            ErrorKind::Refused => 6,
         }
     }
 }

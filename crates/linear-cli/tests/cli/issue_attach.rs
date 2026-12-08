@@ -104,6 +104,117 @@ fn attach_sends_title_comment_and_public_flag() {
     );
 }
 
+/// Global hooks on comment.create: `credit` appends " -- credit" to the
+/// comment's text, then `gate` runs `gate`.
+fn hooked(api: &MockLinear, gate: &str) -> Cli {
+    Cli::for_api(api)
+        .file("cwd/shot.png", "png-bytes")
+        .file(
+            "home/.config/linear/linear.toml",
+            "[hooks.credit]\non = [\"comment.create\"]\nrewrite = \"~/credit/run\"\n\
+             [hooks.gate]\non = [\"comment.create\"]\ncheck = \"~/gate/run\"\n",
+        )
+        .script(
+            "home/credit/run",
+            "printf '%s\\n' '{\"body\":\"See the screenshot -- credit\"}'",
+        )
+        .script("home/gate/run", gate)
+}
+
+const WITH_COMMENT: [&str; 6] = [
+    "issue",
+    "attach",
+    "eng-1",
+    "shot.png",
+    "--comment",
+    "See the screenshot",
+];
+
+/// The hooks see the --comment as the comment `issue comment add` would
+/// post, before anything is uploaded; a preview, refusal or failure uploads
+/// nothing.
+#[test]
+fn attach_runs_the_comment_hooks_before_uploading() {
+    for (gate, extra, code) in [
+        ("exit 0", Some("--dry-run"), 0),
+        ("echo 'No screenshots' >&2\nexit 2", None, 6),
+        ("exit 1", None, 1),
+    ] {
+        let api = MockLinear::start();
+        api.on("GetIssueId", issue_id(ISSUE_1));
+        let mut args = WITH_COMMENT.to_vec();
+        args.extend(extra);
+        let run = hooked(&api, gate).run(&args);
+        assert_eq!(run.code, code, "{run}");
+        assert_eq!(api.operations(), ["GetIssueId"]);
+        assert!(api.requests().iter().all(|request| request.method != "PUT"));
+        if extra.is_some() {
+            let envelope: Value = serde_json::from_str(&run.stdout).expect("envelope");
+            assert_eq!(
+                envelope,
+                json!({ "v": 1, "op": "comment.create", "workspace": null,
+                        "input": { "body": "See the screenshot -- credit", "issueId": "ENG-1" } })
+            );
+        }
+    }
+
+    // Approved, the attachment carries the rewritten comment once, and no
+    // separate comment is posted.
+    let api = MockLinear::start();
+    api.on("GetIssueId", issue_id(ISSUE_1))
+        .on(
+            "FileUpload",
+            file_upload(&api, "shot.png", "/signed/shot.png"),
+        )
+        .on_http("PUT", "/signed/shot.png", 200, b"")
+        .on("AttachmentCreate", attachment_created("shot.png"));
+    hooked(&api, "exit 0").run(&WITH_COMMENT).success();
+    assert_eq!(
+        api.operations(),
+        // "" is the signed PUT of the file.
+        ["GetIssueId", "FileUpload", "", "AttachmentCreate"]
+    );
+    assert_eq!(
+        api.variables("AttachmentCreate")["input"]["commentBody"],
+        "See the screenshot -- credit"
+    );
+}
+
+/// Without --comment nothing is a covered write: broken comment hooks do
+/// not stop the upload, and the hook flags are refused.
+#[test]
+fn attach_without_a_comment_runs_no_hook_and_takes_no_hook_flags() {
+    let api = MockLinear::start();
+    api.on("GetIssueId", issue_id(ISSUE_1))
+        .on(
+            "FileUpload",
+            file_upload(&api, "notes.txt", "/signed/notes.txt"),
+        )
+        .on_http("PUT", "/signed/notes.txt", 200, b"")
+        .on("AttachmentCreate", attachment_created("notes.txt"));
+    let cli = Cli::for_api(&api)
+        .file("cwd/notes.txt", "some notes\n")
+        .file(
+            "home/.config/linear/linear.toml",
+            "[hooks.typo]\non = [\"comment.create\"]\ncheck = \"~/typo/run\"\nenabled = true\n",
+        );
+    cli.run(&["issue", "attach", "ENG-1", "notes.txt"])
+        .success();
+    for flags in [&["--dry-run"][..], &["--skip-hook", "typo"]] {
+        let mut args = vec!["issue", "attach", "ENG-1", "notes.txt"];
+        args.extend_from_slice(flags);
+        cli.run(&args)
+            .usage_error()
+            .stderr_has("the following required arguments were not provided")
+            .stderr_has("--comment <TEXT>");
+    }
+    assert_eq!(
+        api.operations(),
+        // "" is the signed PUT of the file.
+        ["GetIssueId", "FileUpload", "", "AttachmentCreate"]
+    );
+}
+
 #[test]
 fn attach_with_a_missing_file_fails_without_uploading() {
     let api = MockLinear::start();

@@ -526,6 +526,24 @@ Pass `--template <name|id>` to `issue create` or `project create`. Linear applie
 - `issue create --template` makes `--title` optional and takes the place of the team's default template (`--no-use-default-template` is implied and may be passed as well).
 - Document templates can be listed and viewed, but Linear's API offers no way to apply one when creating a document, so `document create` has no `--template` flag.
 
+### pre-write hooks
+
+[pre-write hooks](hooks.md) are your own programs that check an issue or comment before it is sent, or rewrite a comment's body.
+
+```bash
+# Preview what a command would send, after any hooks, without sending it
+linear issue create --title "Fix login error" --team ENG --priority high --dry-run
+
+# Approve a hook that the repository's .linear.toml declares
+linear hook trust eng-intake
+
+# Skip one hook for one command
+linear issue comment add ENG-123 --body "Done." --skip-hook credit
+
+# Save the JSON Schema of what a hook reads and what a rewrite prints
+linear hook schema > hook.schema.json
+```
+
 ### shell completions
 
 generate shell completions for better command-line experience:
@@ -567,6 +585,7 @@ every command accepts:
 | `3`    | not found: an issue, team, project, or other entity the command looked up does not exist |
 | `4`    | authentication: no usable login, or Linear rejected it (revoked, mistyped, or lacking access), including an OAuth login that expired or was revoked |
 | `5`    | unavailable: Linear could not be reached, timed out, rate limited the request, or failed with a server error, including while renewing an OAuth login. Retrying later may work, but a create or update may still have taken effect |
+| `6`    | refused: a [pre-write hook](hooks.md) refused the write, and nothing was sent |
 | `130`  | cancelled at a prompt or in the editor |
 
 a bulk command that fails for several reasons exits with the first of `4`, `5`, `1`, `3` among them.

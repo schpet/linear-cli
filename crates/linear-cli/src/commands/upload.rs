@@ -95,12 +95,12 @@ pub fn validate_file(path: &Path) -> Result<std::fs::Metadata, Error> {
     }
     Ok(info)
 }
-/// This deliberately does NOT prevalidate file sizes; sizes are checked
-/// during each sequential upload, so earlier uploads may already have succeeded.
-pub fn prevalidate(paths: &[PathBuf], public: bool) -> Result<(), Error> {
+/// Checks every file as [`prepare`] does, so that one Linear would refuse
+/// fails before anything is sent or any hook runs. Each file is prepared
+/// again just before its upload, as it may have changed meanwhile.
+pub fn check_all(paths: &[PathBuf], public: bool) -> Result<(), Error> {
     for path in paths {
-        validate_file(path)?;
-        resolve_public(mime_type(path), public)?;
+        prepare(path, public)?;
     }
     Ok(())
 }
@@ -202,6 +202,8 @@ pub async fn upload(
         asset_url: target.asset_url,
     })
 }
+/// The file as one Markdown link, or an image for an image: its name is
+/// escaped and its URL encoded, so neither can add anything to the comment.
 pub fn markdown(file: &UploadedFile) -> String {
     format!(
         "{}[{}]({})",
@@ -210,9 +212,41 @@ pub fn markdown(file: &UploadedFile) -> String {
         } else {
             ""
         },
-        file.file.filename,
-        file.asset_url
+        link_label(&file.file.filename),
+        link_destination(&file.asset_url)
     )
+}
+
+/// `text` as the label of a Markdown link: on one line, with every ASCII
+/// punctuation character backslash-escaped, so nothing in it is markup or
+/// an entity.
+fn link_label(text: &str) -> String {
+    let mut label = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            label.push(' ');
+        } else {
+            if c.is_ascii_punctuation() {
+                label.push('\\');
+            }
+            label.push(c);
+        }
+    }
+    label
+}
+
+/// `url` as a Markdown link destination: every byte that could end it, start
+/// an entity or escape, or is not printable ASCII is percent-encoded.
+fn link_destination(url: &str) -> String {
+    let mut destination = String::with_capacity(url.len());
+    for byte in url.bytes() {
+        if byte.is_ascii_graphic() && !b"()<>\\`\"{}|^&".contains(&byte) {
+            destination.push(char::from(byte));
+        } else {
+            destination.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    destination
 }
 pub fn warning(file: &UploadedFile) -> Option<Vec<u8>> {
     file.file.public.then(|| {

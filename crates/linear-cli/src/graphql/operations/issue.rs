@@ -70,38 +70,58 @@ pub struct SuccessPayload {
     pub success: bool,
 }
 
-#[derive(cynic::InputObject, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "IssueCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    description = "The issue the command proposes to create. A field the command does not set is omitted, so Linear's default applies. `teamId`, `labelIds` and every other reference are Linear UUIDs."
+)]
 pub struct IssueCreateInput {
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub title: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub assignee_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub delegate_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub due_date: Edit<TimelessDate>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub parent_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub priority: Edit<i32>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub estimate: Edit<i32>,
+    #[schemars(with = "Vec<String>", skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<String>>,
     pub team_id: String,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub project_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub project_milestone_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub cycle_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub state_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub template_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub use_default_template: Edit<bool>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub description: Edit<String>,
 }
@@ -470,20 +490,17 @@ pub struct DeleteIssueRelation {
     pub issue_relation_delete: DeletePayload,
 }
 
-#[derive(cynic::QueryVariables, Clone, Debug)]
-pub struct UpdateIssueStateVariables {
-    pub issue_id: String,
-    pub state_id: String,
-}
-
+/// An update that only moves an issue's status, as `issue start`,
+/// `complete` and `cancel` send it: the update the hooks approved, with
+/// only `success` selected.
 #[derive(cynic::QueryFragment, Clone, Debug)]
 #[cynic(
     schema = "linear",
     graphql_type = "Mutation",
-    variables = "UpdateIssueStateVariables"
+    variables = "UpdateIssueVariables"
 )]
 pub struct UpdateIssueState {
-    #[arguments(id: $issue_id, input: { stateId: $state_id })]
+    #[arguments(id: $id, input: $input)]
     pub issue_update: StateResult,
 }
 
@@ -507,51 +524,78 @@ pub struct UpdateIssueVariables {
 ///
 /// `trashed` is documented by Linear as "true to trash, or null to restore",
 /// so `Edit::Clear` is a meaningful restore, not an absence of intent.
-#[derive(cynic::InputObject, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "IssueUpdateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    description = "The changes the command proposes. A field it leaves alone is omitted, and a field it clears is null. `labelIds` replaces the labels, while `addedLabelIds` and `removedLabelIds` change them. References such as `teamId`, `stateId` and the label lists are Linear UUIDs."
+)]
 pub struct IssueUpdateInput {
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub title: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub assignee_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub delegate_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub due_date: Edit<TimelessDate>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub parent_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub priority: Edit<i32>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub estimate: Edit<i32>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub description: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub description_data: Edit<Json>,
+    #[schemars(with = "Vec<String>", skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<String>>,
+    #[schemars(with = "Vec<String>", skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub added_label_ids: Option<Vec<String>>,
+    #[schemars(with = "Vec<String>", skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub removed_label_ids: Option<Vec<String>>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub team_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub project_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub project_milestone_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub cycle_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub state_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub trashed: Edit<bool>,
-    /// Not sent by any command yet; an `Edit<Enum>` field.
+    // Not sent by any command yet; an `Edit<Enum>` field.
+    #[schemars(
+        skip_serializing_if = "Edit::is_unchanged",
+        description = "Which days count toward the issue's SLA: currently `all` (all days) or `onlyBusinessDays`"
+    )]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub sla_type: Edit<SlaDayCountType>,
 }
 
-/// Wire spellings are `all`/`onlyBusinessDays`.
+// Wire spellings are `all`/`onlyBusinessDays`.
 #[derive(cynic::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 #[cynic(
     schema = "linear",
@@ -561,6 +605,23 @@ pub struct IssueUpdateInput {
 pub enum SlaDayCountType {
     All,
     OnlyBusinessDays,
+}
+
+// A plain string in the hook schema, its current values listed in the
+// field's description: an enum would make a hook that validates its stdin
+// fail when Linear adds a value.
+impl schemars::JsonSchema for SlaDayCountType {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SlaDayCountType".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string" })
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
 }
 
 #[derive(cynic::QueryFragment, Serialize, Clone, Debug, PartialEq, Eq)]

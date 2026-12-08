@@ -10,7 +10,12 @@ use crate::{
     commands::outcome,
     ctx::Ctx,
     error::{Error, Result, ResultExt},
-    graphql::{edit::Edit, operations::issue::IssueUpdateInput, scalars::TimelessDate},
+    graphql::{
+        edit::Edit,
+        operations::issue::{IssueUpdateInput, UpdateIssueVariables},
+        scalars::TimelessDate,
+    },
+    hook::Op,
 };
 
 pub fn run(ctx: &Ctx, args: &IssueUpdate) -> Result<()> {
@@ -18,13 +23,21 @@ pub fn run(ctx: &Ctx, args: &IssueUpdate) -> Result<()> {
 }
 
 fn update(ctx: &Ctx, args: &IssueUpdate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, Op::IssueUpdate)?;
     let parent = super::reference::parent(ctx, args.parent.as_ref())?;
     let fields = Fields::new(args, parent);
     let description = fields.local()?;
     let identifier = super::require(ctx, &args.issue_id)?;
     let backend = super::create::backend(ctx)?;
     let changes = ctx.spin(true, input(&backend, &identifier, &fields, description))?;
-    let issue = ctx.spin(true, backend.update(identifier, changes))?;
+    let variables = UpdateIssueVariables {
+        id: identifier,
+        input: changes,
+    };
+    let Some(write) = crate::hook::prepare_issue(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let issue = ctx.spin(true, backend.update(write))?;
     ctx.print(output(&issue))
 }
 #[derive(Clone, Debug, Default)]

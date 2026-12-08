@@ -78,16 +78,28 @@ pub enum IssueCommand {
     /// duplicate is left as it is. Nothing is done to the repository: use
     /// `issue git start` or `issue jj start` to prepare a branch or change
     /// too, and `issue update --state` for any other status.
+    ///
+    /// Pre-write hooks on issue.update see the move as an update that sets
+    /// only stateId. An issue left as it is runs no hook, and --dry-run only
+    /// says so on stderr.
     Start(IssueStart),
     /// Move an issue to its team's completed status
     ///
     /// An issue that is already completed is left as it is. When the team
     /// has several completed statuses, name one with `issue update --state`.
+    ///
+    /// Pre-write hooks on issue.update see the move as an update that sets
+    /// only stateId. An issue left as it is runs no hook, and --dry-run only
+    /// says so on stderr.
     Complete(IssueTransition),
     /// Move an issue to its team's canceled status
     ///
     /// An issue that is already canceled is left as it is. When the team
     /// has several canceled statuses, name one with `issue update --state`.
+    ///
+    /// Pre-write hooks on issue.update see the move as an update that sets
+    /// only stateId. An issue left as it is runs no hook, and --dry-run only
+    /// says so on stderr.
     Cancel(IssueTransition),
     /// Work on issues in a git repository
     Git(IssueGit),
@@ -130,6 +142,10 @@ pub enum IssueCommand {
     ///
     /// The file is listed in the issue's sidebar; images do not render inline.
     /// To show an image in the conversation, use `issue comment add --attach`.
+    ///
+    /// With --comment, pre-write hooks on comment.create check (and may
+    /// rewrite) the comment's text before the file is uploaded; the
+    /// attachment itself is not a covered write.
     Attach(IssueAttach),
     /// Link a URL to an issue
     ///
@@ -357,6 +373,8 @@ pub struct StartTarget {
 pub struct IssueStart {
     #[command(flatten)]
     pub target: StartTarget,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
     // `issue git start` takes these since 4.0; they are still parsed here so
     // that passing them says where they went.
     #[arg(long, short, hide = true, value_name = "REF")]
@@ -370,6 +388,8 @@ pub struct IssueTransition {
     /// Issue ID like ENG-123, a URL, @git or @jj
     #[arg(value_name = "ISSUE")]
     pub issue_id: IssueRef,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -404,6 +424,11 @@ pub enum IssueGitCommand {
     ///
     /// If starting the issue fails, the branch stays and the lines already
     /// printed say what was done.
+    ///
+    /// Pre-write hooks on issue.update approve the status change before
+    /// step 1, so a refusal or --dry-run leaves the repository alone. An
+    /// issue that keeps its status runs no hook, and --dry-run only says so
+    /// on stderr.
     #[command(verbatim_doc_comment)]
     Start(IssueGitStart),
 }
@@ -418,6 +443,8 @@ pub struct IssueGitStart {
     /// Branch name to use instead of the one Linear suggests
     #[arg(long, short, value_parser = NonBlank)]
     pub branch: Option<String>,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -465,6 +492,11 @@ pub enum IssueJjCommand {
     /// The first line is "✓ Reused empty, undescribed jj change <ID>" when
     /// the change is reused. If starting the issue fails, the change stays
     /// and the lines already printed say what was done.
+    ///
+    /// Pre-write hooks on issue.update approve the status change before
+    /// step 1, so a refusal or --dry-run leaves the repository alone. An
+    /// issue that keeps its status runs no hook, and --dry-run only says so
+    /// on stderr.
     #[command(verbatim_doc_comment)]
     Start(IssueJjStart),
 }
@@ -473,6 +505,8 @@ pub enum IssueJjCommand {
 pub struct IssueJjStart {
     #[command(flatten)]
     pub target: StartTarget,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -782,6 +816,8 @@ pub struct IssueCreate {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -868,6 +904,8 @@ pub struct IssueUpdate {
     /// Remove the issue from its cycle
     #[arg(long)]
     pub clear_cycle: bool,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -882,7 +920,10 @@ pub enum IssueCommentCommand {
     /// Comment on an issue, or reply to a comment
     ///
     /// Images uploaded with --attach render inline.
-    #[command(after_long_help = LINEAR_MARKDOWN)]
+    #[command(
+        after_long_help = LINEAR_MARKDOWN,
+        mut_arg("dry_run", |arg| arg.long_help(super::DRY_RUN_WITH_ATTACH))
+    )]
     Add(IssueCommentAdd),
     /// List an issue's comments
     List(IssueCommentList),
@@ -940,6 +981,8 @@ pub struct IssueCommentAdd {
     /// Make uploaded files public instead of visible to workspace members only
     #[arg(long)]
     pub public: bool,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -1032,6 +1075,20 @@ pub struct IssueAttach {
     /// Make the upload public instead of visible to workspace members only
     #[arg(long)]
     pub public: bool,
+    /// Run the pre-write hooks on the --comment and print it as JSON instead
+    /// of uploading anything
+    ///
+    /// The output is the comment as `issue comment add --dry-run` prints it:
+    /// {"v":1,"op":"comment.create","workspace":…,"input":{…}}, after any
+    /// rewrites. Needs --comment.
+    #[arg(long, requires = "comment")]
+    pub dry_run: bool,
+    /// Do not run this pre-write hook on the --comment; repeatable
+    ///
+    /// Only skip a hook when the user asks for it. A hook whose definition
+    /// is invalid can be skipped too, while it is fixed. Needs --comment.
+    #[arg(long, value_name = "ID", value_parser = NonBlank, requires = "comment")]
+    pub skip_hook: Vec<String>,
 }
 
 #[derive(Debug, Args)]

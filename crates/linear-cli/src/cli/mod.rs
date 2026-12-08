@@ -13,6 +13,7 @@ pub(crate) mod completions;
 pub(crate) mod config;
 pub(crate) mod cycle;
 pub(crate) mod document;
+pub(crate) mod hook;
 pub(crate) mod initiative;
 pub(crate) mod initiative_update;
 pub(crate) mod issue;
@@ -54,6 +55,7 @@ Exit status:
   5    Unavailable: Linear could not be reached (also to renew an OAuth
        login), timed out, rate limited the request, or failed with a
        server error. A create or update may still have taken effect
+  6    A pre-write hook refused the write
   130  Cancelled at a prompt or in the editor
 
 A bulk command that fails for several reasons exits with the first of 4, 5,
@@ -176,6 +178,13 @@ pub enum RootCommand {
     User(user::User),
     /// Log in to workspaces and manage their credentials
     Auth(auth::Auth),
+    /// Trust project pre-write hooks, programs that check or rewrite writes before they are sent
+    ///
+    /// Pre-write hooks are declared under [hooks.<ID>] in the global or project
+    /// config. A project hook runs only after the user approves it with
+    /// `linear hook trust <ID>`. `linear hook schema` prints the JSON
+    /// Schema of what a hook reads.
+    Hook(hook::Hook),
     /// Generate project config, check it or inspect template preferences
     ///
     /// Without a subcommand, writes .linear.toml for the current repository,
@@ -219,6 +228,32 @@ pub enum RootCommand {
     /// Run `linear skill setup` once per account, and `linear skill status`
     /// to see what is installed.
     Skill(skill::Skill),
+}
+
+/// The `--dry-run` long help of a comment command that takes --attach: the
+/// [`HookArgs`] text, and what happens to the files.
+pub(crate) const DRY_RUN_WITH_ATTACH: &str = "Run the pre-write hooks and print the write as JSON instead of sending it\n\n\
+Nothing is uploaded or changed. The output is the write as it would be sent, after any rewrites, \
+which is what the checks saw: {\"v\":1,\"op\":…,\"workspace\":…,\"input\":{…}}. The links of files \
+from --attach are added only when the comment is sent, so they are not in it.";
+
+/// The flags of a command whose writes pre-write hooks check.
+#[derive(Debug, Args)]
+pub struct HookArgs {
+    /// Run the pre-write hooks and print the write as JSON instead of sending it
+    ///
+    /// Nothing is uploaded or changed. The output is the write as it would
+    /// be sent, after any rewrites, which is what the checks saw:
+    /// {"v":1,"op":…,"workspace":…,"input":{…}}, with "id" before "input"
+    /// for an update.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Do not run this pre-write hook for this write; repeatable
+    ///
+    /// Only skip a hook when the user asks for it. A hook whose definition
+    /// is invalid can be skipped too, while it is fixed.
+    #[arg(long, value_name = "ID", value_parser = NonBlank)]
+    pub skip_hook: Vec<String>,
 }
 
 /// Skips the confirmation prompt of a destructive command.

@@ -127,6 +127,22 @@ impl<T: schema::variable::Variable> schema::variable::Variable for Edit<T> {
 impl<T, L> cynic::coercions::CoercesTo<Option<L>> for Edit<T> where T: cynic::coercions::CoercesTo<L>
 {}
 
+// A sent edit is a value or null, like `Option<T>`. Whether the key may be
+// absent comes from the field's `#[schemars(skip_serializing_if)]`.
+impl<T: schemars::JsonSchema> schemars::JsonSchema for Edit<T> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        Option::<T>::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        Option::<T>::json_schema(generator)
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Edit;

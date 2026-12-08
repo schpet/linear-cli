@@ -120,6 +120,24 @@ impl Ctx {
         &self.config.templates
     }
 
+    /// The configured hooks that can run, sorted by ID.
+    pub fn hooks(&self) -> &[crate::hook::Hook] {
+        &self.config.hooks.hooks
+    }
+
+    /// Every configured hook, with what is wrong with those that cannot run.
+    pub fn hook_config(&self) -> &crate::hook::config::HookConfig {
+        &self.config.hooks
+    }
+
+    /// Where project hook trust decisions live: beside the credentials
+    /// file. `None` when no config directory can be found.
+    pub fn hook_store(&self) -> Option<crate::hook::trust::Store> {
+        self.credentials_path()
+            .and_then(Path::parent)
+            .map(crate::hook::trust::Store::new)
+    }
+
     /// The global `--workspace` flag.
     pub fn workspace(&self) -> Option<&str> {
         self.workspace.as_deref()

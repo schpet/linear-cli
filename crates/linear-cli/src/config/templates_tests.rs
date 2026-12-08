@@ -38,7 +38,7 @@ fn offline_layer_order_is_global_project_files_then_snippets() {
         "XDG_CONFIG_HOME".to_owned(),
         tree.join("config").to_string_lossy().into_owned(),
     );
-    let config = load_template_config(
+    let (config, _) = load_template_config(
         &inputs,
         &RealFileSource,
         &["extra-one.toml".into(), "extra-two.toml".into()],
@@ -78,7 +78,7 @@ fn offline_loading_does_not_read_dotenv() {
         "linear.toml",
         b"[templates]\ncommit_description = 'works offline'",
     );
-    let config =
+    let (config, _) =
         load_template_config(&tree.inputs(), &RealFileSource, &[], &[], false).expect("no dotenv");
     assert_eq!(
         config
@@ -131,7 +131,7 @@ fn experimental_mode_prefers_the_cli_then_project_then_global() {
             "linear.toml",
             format!("[experimental]\n{project}\n").as_bytes(),
         );
-        let offline = load_template_config(&process.inputs, &RealFileSource, &[], &[], flag)
+        let (offline, _) = load_template_config(&process.inputs, &RealFileSource, &[], &[], flag)
             .expect("offline config");
         let startup = load_startup(&process, &RealFileSource, flag)
             .result

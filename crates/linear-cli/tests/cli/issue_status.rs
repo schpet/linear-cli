@@ -67,7 +67,7 @@ fn start_moves_the_issue_to_the_first_started_status_and_leaves_the_repository_a
     assert_eq!(run.stdout, "✓ Moved issue ENG-7 to In Progress\n");
     assert_eq!(
         api.variables("UpdateIssueState"),
-        json!({ "issueId": "ENG-7", "stateId": "state-progress" })
+        json!({ "id": "ENG-7", "input": { "stateId": "state-progress" } })
     );
     assert!(calls(&cli, "git").is_empty(), "{:?}", cli.calls("git"));
     assert!(calls(&cli, "jj").is_empty(), "{:?}", cli.calls("jj"));
@@ -159,7 +159,7 @@ fn complete_and_cancel_move_the_issue_to_the_only_status_of_their_type() {
         assert_eq!(run.stdout, format!("✓ Moved issue ENG-7 to {name}\n"));
         assert_eq!(
             api.variables("UpdateIssueState"),
-            json!({ "issueId": "ENG-7", "stateId": state })
+            json!({ "id": "ENG-7", "input": { "stateId": state } })
         );
         assert!(calls(&cli, "git").is_empty());
         assert!(calls(&cli, "jj").is_empty());
@@ -314,4 +314,143 @@ fn deleted_issues_are_refused_before_status_shortcuts_or_mutations() {
         assert!(run.stdout.is_empty(), "{run}");
         assert_eq!(api.operations(), ["GetIssueTransitionDetails"]);
     }
+}
+
+/// A global check `gate` on issue.update that saves the write it reads to
+/// `home/gate.json`, then runs `then`.
+fn gated(api: &MockLinear, then: &str) -> Cli {
+    repo(api)
+        .file(
+            "home/.config/linear/linear.toml",
+            "[hooks.gate]\non = [\"issue.update\"]\ncheck = \"~/gate/run\"\n",
+        )
+        .script(
+            "home/gate/run",
+            &format!("cat > \"$HOME/gate.json\"\n{then}"),
+        )
+}
+
+/// A status move is an issue.update that sets only stateId: the same write
+/// `issue update --state` proposes for that status.
+#[test]
+fn start_complete_and_cancel_propose_only_a_state_update_to_the_hooks() {
+    for (verb, from, from_type, state, name) in [
+        (
+            "start",
+            "Todo",
+            "unstarted",
+            "state-progress",
+            "In Progress",
+        ),
+        ("complete", "In Review", "started", "state-done", "Done"),
+        (
+            "cancel",
+            "In Review",
+            "started",
+            "state-canceled",
+            "Canceled",
+        ),
+    ] {
+        let api = MockLinear::start();
+        api.on("GetIssueTransitionDetails", issue(from, from_type))
+            .on("GetWorkflowStates", workflow());
+        let cli = gated(&api, "exit 0");
+        let preview = cli.run(&["issue", verb, "ENG-7", "--dry-run"]);
+        preview.success();
+        let envelope: Value = serde_json::from_str(&preview.stdout).expect("envelope");
+        assert_eq!(
+            envelope,
+            json!({ "v": 1, "op": "issue.update", "workspace": null, "id": "ENG-7",
+                    "input": { "stateId": state } })
+        );
+        api.on(
+            "ResolveTeam",
+            crate::team::resolved("team-eng-id", "ENG", "Engineering"),
+        )
+        .on("GetWorkflowStates", workflow());
+        let update = cli.run(&["issue", "update", "ENG-7", "--state", name, "--dry-run"]);
+        update.success();
+        assert_eq!(update.stdout, preview.stdout, "{verb}");
+        assert!(
+            !api.operations()
+                .iter()
+                .any(|op| op.starts_with("UpdateIssue"))
+        );
+
+        // Approved, it sends exactly the write the hook saw.
+        api.on("GetIssueTransitionDetails", issue(from, from_type))
+            .on("GetWorkflowStates", workflow())
+            .on("UpdateIssueState", moved());
+        cli.run(&["issue", verb, "ENG-7"])
+            .success()
+            .stdout_has(&format!("✓ Moved issue ENG-7 to {name}"));
+        let seen: Value =
+            serde_json::from_str(&cli.read("home/gate.json")).expect("the hook's write");
+        assert_eq!(seen, envelope);
+        assert_eq!(
+            api.variables("UpdateIssueState"),
+            json!({ "id": "ENG-7", "input": { "stateId": state } })
+        );
+        let updates = api
+            .operations()
+            .into_iter()
+            .filter(|op| op == "UpdateIssueState")
+            .count();
+        assert_eq!(updates, 1);
+    }
+}
+
+#[test]
+fn a_refused_status_move_sends_nothing_and_skip_hook_lets_it_through() {
+    let api = MockLinear::start();
+    api.on("GetIssueTransitionDetails", issue("Todo", "unstarted"))
+        .on("GetWorkflowStates", workflow());
+    let cli = gated(&api, "echo 'Assign it first' >&2\nexit 2");
+    cli.run(&["issue", "start", "ENG-7"])
+        .refused()
+        .stderr_has("gate: Assign it first");
+    assert_eq!(
+        api.operations(),
+        ["GetIssueTransitionDetails", "GetWorkflowStates"]
+    );
+    api.on("GetIssueTransitionDetails", issue("Todo", "unstarted"))
+        .on("GetWorkflowStates", workflow())
+        .on("UpdateIssueState", moved());
+    cli.run(&["issue", "start", "ENG-7", "--skip-hook", "gate"])
+        .success()
+        .stderr_has("Skipping hook gate");
+    cli.run(&["issue", "complete", "ENG-7", "--skip-hook", "other"])
+        .usage_error()
+        .stderr_has("No hook other applies to issue.update");
+}
+
+/// An issue that keeps its status has no write: no hook runs, an untrusted
+/// one does not stop it, and a dry run says there is nothing to preview.
+#[test]
+fn a_settled_status_move_runs_no_hook_and_a_dry_run_says_no_change() {
+    let api = MockLinear::start();
+    for _ in 0..3 {
+        api.on("GetIssueTransitionDetails", issue("Done", "completed"));
+    }
+    let cli = repo(&api)
+        .file(
+            "cwd/.linear.toml",
+            "[hooks.gate]\non = [\"issue.update\"]\ncheck = \"hooks/gate/run\"\n",
+        )
+        .script("cwd/hooks/gate/run", "touch \"$HOME/ran\"");
+    cli.run(&["issue", "complete", "ENG-7"])
+        .success()
+        .stdout_has("✓ Issue ENG-7 is already completed (Done)");
+    let run = cli.run(&["issue", "complete", "ENG-7", "--dry-run"]);
+    run.success().stderr_has(
+        "No change: issue ENG-7 is already completed (Done), so there is no write to preview.",
+    );
+    assert_eq!(run.stdout, "");
+    let run = cli.run(&["issue", "start", "ENG-7", "--dry-run"]);
+    run.success().stderr_has(
+        "No change: issue ENG-7 is closed (Done) and would not be started, so there is no write to preview.",
+    );
+    assert_eq!(run.stdout, "");
+    assert!(!cli.path("home/ran").exists());
+    assert_eq!(api.operations(), ["GetIssueTransitionDetails"; 3]);
 }

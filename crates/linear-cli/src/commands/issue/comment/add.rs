@@ -1,16 +1,19 @@
 //! `issue comment add`: a comment or reply, optionally with uploaded files.
 use crate::cli::issue::IssueCommentAdd;
 use crate::commands::comment_add::{self, CommentTarget};
+use crate::commands::draft::Source;
 use crate::commands::issue::attach;
-use crate::commands::upload::{self, UploadedFile};
+use crate::commands::upload;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
+use crate::hook::Op;
 
 pub fn run(ctx: &Ctx, args: &IssueCommentAdd) -> Result<()> {
     add(ctx, args).context("Failed to add comment")
 }
 
 fn add(ctx: &Ctx, args: &IssueCommentAdd) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, Op::CommentCreate)?;
     validate_comment_id(args.id.as_deref())?;
     let text = comment_add::resolve_body(args.body.as_deref(), args.body_file.as_ref())?;
     comment_add::check_parent(args.reply_to.as_deref())?;
@@ -19,7 +22,8 @@ fn add(ctx: &Ctx, args: &IssueCommentAdd) -> Result<()> {
         return Err(Error::new("--public requires at least one --attach")
             .with_hint("Add --attach <file> to upload, or remove --public."));
     }
-    upload::prevalidate(&args.attach, args.public)?;
+    // Everything Linear would refuse about the files fails before any hook.
+    upload::check_all(&args.attach, args.public)?;
     let editor = text.is_none() && args.attach.is_empty();
     if editor {
         comment_add::require_editor(ctx)?;
@@ -41,30 +45,35 @@ fn add(ctx: &Ctx, args: &IssueCommentAdd) -> Result<()> {
             )?;
         }
     }
-    let text = if editor {
+    let (text, source) = if editor {
         let question = comment_add::question(&identifier, args.reply_to.as_deref());
         match comment_add::write_in_editor(ctx, "", args.confirm.yes, &question)? {
-            Some(body) => Some(body),
+            Some(body) => (Some(body), Source::Typed),
             None => return Ok(()),
         }
     } else {
-        text
+        (text, Source::Given)
     };
-    let files = args
-        .attach
-        .iter()
-        .map(|path| attach::upload_file(ctx, path, args.public))
-        .collect::<Result<Vec<_>>>()?;
-    let body = compose_body(text.as_deref(), &files);
+    // The hooks see only the text, empty for a comment of files alone. The
+    // files are uploaded, and their links appended, only once they pass.
     let input = comment_add::build_input(
         CommentTarget::Issue {
             issue_id: identifier.clone(),
         },
-        body,
+        text.unwrap_or_default(),
         args.reply_to.as_deref(),
         args.id.as_deref(),
     );
-    let comment = ctx.spin(true, comment_add::create(client, input))?;
+    let Some(write) = comment_add::prepare(ctx, &args.hook, input, source)? else {
+        return Ok(());
+    };
+    let links = args
+        .attach
+        .iter()
+        .map(|path| attach::upload_file(ctx, path, args.public).map(|file| upload::markdown(&file)))
+        .collect::<Result<Vec<_>>>()?;
+    let write = write.append_links(&links);
+    let comment = ctx.spin(true, comment_add::create(client, write))?;
     ctx.print(comment_add::output(
         "issue",
         &identifier,
@@ -85,17 +94,4 @@ fn validate_comment_id(id: Option<&str>) -> Result<(), Error> {
         }
     }
     Ok(())
-}
-
-fn compose_body(text: Option<&str>, files: &[UploadedFile]) -> String {
-    let links = files
-        .iter()
-        .map(upload::markdown)
-        .collect::<Vec<_>>()
-        .join("\n");
-    [text.unwrap_or(""), &links]
-        .into_iter()
-        .filter(|x| !x.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
 }

@@ -1,5 +1,5 @@
 use super::{
-    create::{Input, Templates},
+    create::Templates,
     write::{Backend, Created, Label, Named, Parent, State, Updated, lowest_of_kind},
 };
 use crate::cli::values::UserRef;
@@ -8,7 +8,9 @@ use crate::graphql::operations::common::IdVariables;
 use crate::graphql::operations::issue::GetIssueId;
 use crate::graphql::pagination::{self, Page};
 use crate::refs::{self, team::ResolvedTeam};
-use crate::{config::ConfigOptions, error::Error, graphql::operations::issue as ops};
+use crate::{
+    config::ConfigOptions, error::Error, graphql::operations::issue as ops, hook::Prepared,
+};
 
 #[derive(Clone)]
 pub struct NetworkBackend {
@@ -294,11 +296,10 @@ impl Backend for NetworkBackend {
             .and_then(|i| i.project)
             .map(|p| p.id.into_inner()))
     }
-    async fn create(&self, input: Input) -> Result<Created, Error> {
-        use crate::graphql::operations::issue::{CreateIssue, CreateIssueVariables};
-        let data: CreateIssue = self
+    async fn create(&self, write: Prepared<ops::CreateIssueVariables>) -> Result<Created, Error> {
+        let data: ops::CreateIssue = self
             .client
-            .mutate(CreateIssueVariables { input })
+            .mutate(write.into_inner())
             .await
             .map_err(|failure| failure.into_create_error("issue"))?;
         if !data.issue_create.success {
@@ -314,23 +315,14 @@ impl Backend for NetworkBackend {
             url: issue.url,
         })
     }
-    async fn update(
-        &self,
-        id: String,
-        input: crate::graphql::operations::issue::IssueUpdateInput,
-    ) -> Result<Updated, Error> {
-        use crate::graphql::operations::issue::{UpdateIssue, UpdateIssueVariables};
-        let parent = match &input.parent_id {
+    async fn update(&self, write: Prepared<ops::UpdateIssueVariables>) -> Result<Updated, Error> {
+        let variables = write.into_inner();
+        let id = variables.id.clone();
+        let parent = match &variables.input.parent_id {
             crate::graphql::edit::Edit::Set(parent) => Some(parent.clone()),
             crate::graphql::edit::Edit::Unchanged | crate::graphql::edit::Edit::Clear => None,
         };
-        let data: Result<UpdateIssue, _> = self
-            .client
-            .mutate(UpdateIssueVariables {
-                id: id.clone(),
-                input,
-            })
-            .await;
+        let data: Result<ops::UpdateIssue, _> = self.client.mutate(variables).await;
         let data = match data {
             Ok(data) => data,
             Err(failure) => {

@@ -11,7 +11,8 @@ use crate::commands::issue::write::{
 };
 use crate::config::AssignSelf;
 use crate::error::Error;
-use crate::graphql::operations::issue::IssueUpdateInput;
+use crate::graphql::operations::issue::{CreateIssueVariables, UpdateIssueVariables};
+use crate::hook::Prepared;
 use crate::platform::prompt::{Choice, Text};
 use crate::refs::team::ResolvedTeam;
 
@@ -124,10 +125,10 @@ impl Backend for Linear {
     async fn issue_project(&self, _: String) -> Result<Option<String>, Error> {
         unreachable!("issue project")
     }
-    async fn create(&self, _: create::Input) -> Result<Created, Error> {
+    async fn create(&self, _: Prepared<CreateIssueVariables>) -> Result<Created, Error> {
         unreachable!("create")
     }
-    async fn update(&self, _: String, _: IssueUpdateInput) -> Result<Updated, Error> {
+    async fn update(&self, _: Prepared<UpdateIssueVariables>) -> Result<Updated, Error> {
         unreachable!("update")
     }
 }

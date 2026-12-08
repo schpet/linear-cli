@@ -16,6 +16,17 @@ check:
 sync-schema:
     cargo run --quiet -- schema --output graphql/schema.graphql
 
+# writes docs/hook.schema.json from `linear hook schema`. a test fails when it is stale
+hook-schema:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # written aside first, so a failed build leaves the committed copy alone
+    schema=$(mktemp)
+    trap 'rm -f "$schema"' EXIT
+    cargo run --locked --quiet -- hook schema > "$schema"
+    chmod 644 "$schema"
+    mv "$schema" docs/hook.schema.json
+
 # writes THIRD_PARTY_LICENSES.md, the dependency license notices that releases ship
 licenses:
     cargo xtask licenses
