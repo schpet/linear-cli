@@ -17,6 +17,16 @@
 
 - `issue comment add --attach` escapes each file's name and encodes its URL in the link it adds, so a file name can no longer add other Markdown to the comment
 
+## [4.2.0-alpha.2] - 2026-12-09
+
+### Added
+
+- `hook schema` also prints, under `#/$defs/IssueCreateRewrite`, what a rewrite of a new issue prints
+
+### Changed
+
+- A rewrite hook can run on `issue.create` and replace a description the command sends, so one hook can credit an agent on its comments and on the issues it creates. A new issue without a description keeps its template: the rewrite can't add one. 4.2.0-alpha.1 treats a rewrite on `issue.create` as a broken hook, so upgrade before adding the operation to a rewrite's `on`
+
 ## [4.2.0-alpha.1] - 2026-12-09
 
 ### Added
