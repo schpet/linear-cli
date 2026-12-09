@@ -140,7 +140,7 @@ fn create_with(
         (assembled.input, None)
     };
     let variables = CreateIssueVariables { input };
-    let prepared = crate::hook::prepare_issue(ctx, hook, variables).map_err(|error| match &typed {
+    let prepared = crate::hook::prepare(ctx, hook, variables).map_err(|error| match &typed {
         Some(text) => draft::rescue(error, text, draft::Kind::WizardDescription),
         None => error,
     });

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "linear hook input",
-  "description": "The write a command proposes, which a pre-write hook reads on stdin. A rewrite of a comment prints `#/$defs/CommentRewrite`, or nothing to leave it unchanged.",
+  "description": "The write a command proposes, which a pre-write hook reads on stdin. A rewrite prints `#/$defs/CommentRewrite` for a comment or `#/$defs/IssueCreateRewrite` for a new issue, or nothing to leave the write unchanged.",
   "type": "object",
   "oneOf": [
     {
@@ -371,6 +371,21 @@
         "body"
       ],
       "description": "The comment the command proposes: its Markdown body, without the links of files attached to it, and the one thing it is on. `issueId` is an identifier like ENG-123; a project, initiative or document target, `parentId` (the top-level comment a reply answers) and `id` are UUIDs."
+    },
+    "IssueCreateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty a description.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "description": "What a rewrite of a new issue prints to replace the description the command sends: the new Markdown description. It can only replace a description the command sets, never add one, since Linear fills an omitted description from a template. Print nothing to leave the issue unchanged."
     },
     "CommentRewrite": {
       "type": "object",

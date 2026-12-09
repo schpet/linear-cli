@@ -268,12 +268,12 @@ fn tier_hooks(
                 hint: OWN_DIRECTORY_HINT.to_owned(),
                 ..invalid(Some(id), Scope::Ops(ops.clone()), &message)
             }),
-            Err(Failure::RewriteOnIssues) => Outcome::Fails(Problem {
-                hint: "Use `check` to accept or refuse issue writes; only comment bodies can be rewritten.".to_owned(),
+            Err(Failure::RewriteOnUpdate) => Outcome::Fails(Problem {
+                hint: "Use `check` to accept or refuse issue updates; a rewrite can replace a comment's body or a new issue's description.".to_owned(),
                 ..invalid(
                     Some(id),
                     Scope::Ops(ops.clone()),
-                    "a rewrite can only be `on = [\"comment.create\"]`",
+                    "a rewrite can only be on `comment.create` and `issue.create`",
                 )
             }),
             Ok((phase, program)) => Outcome::Runs(Hook {
@@ -361,7 +361,7 @@ fn is_format(c: char) -> bool {
 enum Failure {
     Invalid(String),
     OwnDirectory(String),
-    RewriteOnIssues,
+    RewriteOnUpdate,
 }
 
 /// The phase and program of a definition on the known `ops`.
@@ -398,8 +398,8 @@ fn definition_hook(
             ));
         }
     };
-    if phase == Phase::Rewrite && ops != [Op::CommentCreate] {
-        return Err(Failure::RewriteOnIssues);
+    if phase == Phase::Rewrite && !ops.iter().all(|op| op.rewritable()) {
+        return Err(Failure::RewriteOnUpdate);
     }
     let program = program_path(&path, directory, home).map_err(Failure::Invalid)?;
     if program

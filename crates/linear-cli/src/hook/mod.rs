@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 pub use protocol::schema;
-pub use run::{check_skips, preflight, prepare_comment, prepare_issue};
+pub use run::{check_skips, preflight, prepare};
 
 /// A write a hook can be declared `on`.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -30,7 +30,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Self; 3] = [Self::IssueCreate, Self::IssueUpdate, Self::CommentCreate];
+    pub const ALL: [Self; 3] = [Self::IssueCreate, Self::IssueUpdate, Self::CommentCreate];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -38,6 +38,11 @@ impl Op {
             Self::IssueUpdate => "issue.update",
             Self::CommentCreate => "comment.create",
         }
+    }
+
+    /// Whether a rewrite may run on it, as its write type declares.
+    pub fn rewritable(self) -> bool {
+        protocol::rewrite(self).is_some()
     }
 
     /// The operation named `name` in a hook's `on`, if this version knows it.

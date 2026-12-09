@@ -227,11 +227,9 @@ pub fn prepare(
         draft::Source::Typed => Some(input.body.clone()),
         draft::Source::Given => None,
     };
-    crate::hook::prepare_comment(ctx, hook, AddCommentVariables { input }).map_err(|error| {
-        match &typed {
-            Some(body) => draft::rescue(error, body, draft::Kind::Comment),
-            None => error,
-        }
+    crate::hook::prepare(ctx, hook, AddCommentVariables { input }).map_err(|error| match &typed {
+        Some(body) => draft::rescue(error, body, draft::Kind::Comment),
+        None => error,
     })
 }
 

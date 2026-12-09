@@ -2,14 +2,13 @@
 //! final input, then `--dry-run` or the [`Prepared`] write.
 use std::time::Duration;
 
-use super::protocol::{CommentRewrite, Covered, Envelope};
+use super::protocol::{Covered, Envelope, Rewrite};
 use super::trust::{self, Status};
 use super::{Hook, Op, Phase, Prepared};
 use crate::cli::HookArgs;
-use crate::commands::text_input;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
-use crate::graphql::operations::comment::{AddCommentVariables, CommentCreateInput};
+use crate::graphql::operations::comment::AddCommentVariables;
 use crate::platform::process::{self, ExchangeError};
 
 /// How long one hook may run before it is killed.
@@ -18,7 +17,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most a hook may print to stdout or to stderr.
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 
-const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A comment rewrite may instead print {\"body\": \"…\"} with the new body. See `docs/hooks.md`.";
+const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A rewrite may instead print the text it replaces: {\"body\": \"…\"} for a comment, {\"description\": \"…\"} for a new issue. See `docs/hooks.md`.";
 
 /// Fails on a hook definition that stops writes of `op` and is not
 /// skipped, on a `--skip-hook` that names no hook on `op` or names one
@@ -112,34 +111,13 @@ fn needs_trust(id: &str) -> Error {
     ))
 }
 
-/// Runs the checks on an issue create or update. `None` when `--dry-run`
-/// printed the write instead.
-pub fn prepare_issue<V: Covered>(
-    ctx: &Ctx,
-    args: &HookArgs,
-    variables: V,
-) -> Result<Option<Prepared<V>>> {
-    prepare(ctx, args, variables, |id, _, _| {
-        Err(Error::new(format!("Hook {id} cannot rewrite {}", V::OP)))
-    })
-}
-
-/// Runs the rewrites and checks on a new comment's text; files attached to
-/// it are uploaded and linked only once they pass. `None` when `--dry-run`
-/// printed the write instead.
-pub fn prepare_comment(
-    ctx: &Ctx,
-    args: &HookArgs,
-    variables: AddCommentVariables,
-) -> Result<Option<Prepared<AddCommentVariables>>> {
-    prepare(ctx, args, variables, rewrite_comment)
-}
-
-fn prepare<V: Covered>(
+/// Runs the rewrites and then the checks on a write. `None` when
+/// `--dry-run` printed the write instead. A comment's attached files are
+/// uploaded and linked only once it passes.
+pub fn prepare<V: Covered>(
     ctx: &Ctx,
     args: &HookArgs,
     mut variables: V,
-    rewrite: impl Fn(&str, &V, &[u8]) -> Result<V>,
 ) -> Result<Option<Prepared<V>>> {
     for id in &args.skip_hook {
         ctx.eprint(format!("Skipping hook {id}\n"))?;
@@ -317,35 +295,26 @@ fn refusal(refusals: &[(&str, Vec<u8>)]) -> Error {
     Error::refused(message)
 }
 
-/// The comment with the body a rewrite printed as `{"body": …}`: only the
-/// body can change. The output is decoded straight from its bytes, so an
-/// unknown or repeated key is an error. The body is normalized like
-/// `--body-file` text, so a previewed body posted again from a file is the
-/// same.
-fn rewrite_comment(
-    id: &str,
-    original: &AddCommentVariables,
-    stdout: &[u8],
-) -> Result<AddCommentVariables> {
+/// `variables` with the fields a rewrite printed in place of their own. The
+/// output is decoded straight from its bytes, so an unknown or repeated key
+/// is an error.
+fn rewrite<V: Covered>(id: &str, variables: &V, stdout: &[u8]) -> Result<V> {
     let invalid =
         |message: String| Error::new(format!("Hook {id} {message}")).with_hint(PROTOCOL_HINT);
+    // Config refuses a rewrite on an operation that can only be checked.
+    assert!(
+        V::Rewrite::NAME.is_some(),
+        "hook {id} ran as a rewrite on {}",
+        V::OP
+    );
     // A derived struct also decodes from a JSON array, so the shape is
     // checked first.
     if stdout.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return Err(invalid("did not print a JSON object".to_owned()));
     }
-    let CommentRewrite { body } = serde_json::from_slice(stdout)
+    let output: V::Rewrite = serde_json::from_slice(stdout)
         .map_err(|error| invalid(format!("printed an invalid rewrite: {error}")))?;
-    let body = text_input::normalize(&body);
-    if body.is_empty() {
-        return Err(invalid("left the body empty".to_owned()));
-    }
-    Ok(AddCommentVariables {
-        input: CommentCreateInput {
-            body,
-            ..original.input.clone()
-        },
-    })
+    output.apply(variables).map_err(invalid)
 }
 
 impl Prepared<AddCommentVariables> {

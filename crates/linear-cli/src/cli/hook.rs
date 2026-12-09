@@ -20,9 +20,10 @@ pub enum HookCommand {
     Trust(HookTrust),
     /// Print the JSON Schema of what a hook reads and a rewrite prints
     ///
-    /// The schema's root validates the JSON a hook reads on stdin, and
-    /// `#/$defs/CommentRewrite` validates the `{"body": …}` a comment rewrite
-    /// prints. It describes this version of linear. Save it with
+    /// The schema's root validates the JSON a hook reads on stdin,
+    /// `#/$defs/CommentRewrite` the `{"body": …}` a comment rewrite prints,
+    /// and `#/$defs/IssueCreateRewrite` the `{"description": …}` a rewrite
+    /// of a new issue prints. It describes this version of linear. Save it with
     /// `linear hook schema > hook.schema.json`. It needs no login or
     /// config.
     Schema,

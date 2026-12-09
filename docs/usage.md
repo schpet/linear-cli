@@ -528,7 +528,7 @@ Pass `--template <name|id>` to `issue create` or `project create`. Linear applie
 
 ### pre-write hooks
 
-[pre-write hooks](hooks.md) are your own programs that check an issue or comment before it is sent, or rewrite a comment's body.
+[pre-write hooks](hooks.md) are your own programs that check an issue or comment before it is sent, or rewrite a comment's body or a new issue's description.
 
 ```bash
 # Preview what a command would send, after any hooks, without sending it

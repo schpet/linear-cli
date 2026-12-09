@@ -1,6 +1,6 @@
 # Pre-write hooks
 
-A pre-write hook is a program you write that `linear` runs before it sends an issue or comment to Linear: it can refuse the write, or rewrite a comment's body.
+A pre-write hook is a program you write that `linear` runs before it sends an issue or comment to Linear: it can refuse the write, or rewrite a comment's body or a new issue's description.
 
 ## Why use them
 
@@ -16,7 +16,7 @@ Hooks are guardrails on your machine, not enforcement: the web app, other client
 ## What you can do with them
 
 - Require a priority, an estimate and a type label on new issues in one team ([quick start](#quick-start)).
-- Credit AI-written comments with a footer naming the agent and its session ([example](#example-credit-ai-written-comments)).
+- Credit AI-written comments and issues with a footer naming the agent and its session ([example](#example-credit-ai-written-comments-and-issues)).
 - Mask secrets such as API tokens in a comment before it is posted, or refuse the comment.
 - Keep agents out of a team: refuse its writes when an agent's session variable, such as `CLAUDE_CODE_SESSION_ID`, is set.
 - Enforce a title convention, such as an `area: summary` prefix or a length limit.
@@ -120,13 +120,13 @@ check = ".linear/hooks/eng-intake/run"
 
 # ~/.config/linear/linear.toml, personal
 [hooks.credit]
-on = ["comment.create"]
+on = ["comment.create", "issue.create"]
 rewrite = "~/.config/linear/hooks/credit/run"
 ```
 
 - The table name is the hook's ID: ASCII letters, digits, `-` and `_`. It appears in messages, trust records and `--skip-hook`. The same ID can't be used in both files.
 - `on` lists one or more [operations](#operations), without repeats.
-- Exactly one of `check` or `rewrite` names the program. A rewrite may only use `on = ["comment.create"]`.
+- Exactly one of `check` or `rewrite` names the program. A rewrite can be on `comment.create`, `issue.create` or both, not on `issue.update`.
 - A path starting with `~/` is relative to your home directory; any other relative path is relative to the directory of the config file that declares it. The program must be in a directory of its own, not the config file's directory, because everything in that directory is part of its [trust](#trust) digest.
 - The program runs directly, with no shell and no `PATH` lookup, so it needs to be executable and start with a `#!` line.
 - `--config-file` and `--config` overlays cannot define hooks.
@@ -136,7 +136,7 @@ rewrite = "~/.config/linear/hooks/credit/run"
 A broken hook stops only the writes it would have run on:
 
 - An operation in `on` that this version of `linear` doesn't run is ignored, so a config written for a newer version still works. A hook whose operations are all unknown is ignored.
-- Any other mistake in a hook, such as an unknown key, both or neither of `check` and `rewrite`, a rewrite on an issue operation, or a program in the config file's directory, stops the covered commands for that hook's operations with an error naming the file and the hook. Reads and other commands keep working, and `--skip-hook <ID>` lets a write through while you fix it.
+- Any other mistake in a hook, such as an unknown key, both or neither of `check` and `rewrite`, a rewrite on `issue.update`, or a program in the config file's directory, stops the covered commands for that hook's operations with an error naming the file and the hook. Reads and other commands keep working, and `--skip-hook <ID>` lets a write through while you fix it.
 - When `[hooks]` isn't a table, or a hook's `on` is missing, empty or not a list of strings, the affected operations are unknown, so every covered command stops.
 - The same ID in both the global and the project config stops the covered commands for both hooks' operations, and neither hook runs. Rename one.
 - A TOML syntax error is an error for every command, as it is anywhere in a config file.
@@ -198,7 +198,7 @@ The program's exit status decides the outcome:
 
 | exit status | outcome |
 | --- | --- |
-| `0` | accept. A check must print nothing. A rewrite prints nothing to leave the comment as it is, or a new body. Stderr is discarded. |
+| `0` | accept. A check must print nothing. A rewrite prints nothing to leave the write as it is, or the text it replaces. Stderr is discarded. |
 | `2` | refuse. Stderr is shown, and the command exits with status 6. |
 | anything else, a signal, or a timeout | failure. The command exits with status 1. |
 
@@ -206,19 +206,23 @@ A hook may write at most 1 MiB to stdout and 1 MiB to stderr. Past either limit 
 
 0 and 2 are the only outcomes, and that won't change: every other exit status is a failure, now and in later versions. New kinds of results, if any, will come as JSON on stdout.
 
-A rewrite that changes the comment prints one JSON object with only its new body:
+A rewrite that changes the write prints one JSON object naming only the text it replaces, under its name in `input`:
 
-```json
-{"body": "Fixed in #42.\n\n---\n_Written with Claude Opus 5.5._"}
-```
+| operation | a rewrite prints | schema |
+| --- | --- | --- |
+| `comment.create` | `{"body": "Fixed in #42.\n\n---\n_Written with Claude Opus 5.5._"}` | `#/$defs/CommentRewrite` |
+| `issue.create` | `{"description": "Steps to reproduce…\n\n---\n_Written with Codex._"}` | `#/$defs/IssueCreateRewrite` |
 
-`#/$defs/CommentRewrite` in the schema describes it. The body must be a non-blank string; any other key, a repeated `body`, more than one value, or output that is only whitespace is a failure. A trailing newline is fine. A rewrite can't change what the comment is on. The new body is normalized the way `--body-file` input is: every leading byte order mark is removed, and trailing whitespace is trimmed.
+- The text must be a non-blank string. Any other key, a repeated key, `null`, more than one value, or output that is only whitespace is a failure. A trailing newline is fine.
+- A rewrite can't change anything else: not what a comment is on, nor an issue's title, team, labels or template.
+- A rewrite replaces only a description the command sends. A new issue without one gets its description from the team's template, which Linear applies once it receives the issue, so a rewrite that prints a description when `input.description` is absent fails. Print nothing then.
+- The new text is normalized the way `--body-file` and `--description-file` input is: every leading byte order mark is removed, and trailing whitespace is trimmed.
 
 The program runs in the current directory with your environment as `linear` received it. Values from a `.env` file and stored credentials are not passed on. It has 30 seconds to finish before it is killed, and a background process still holding its stdout open is a failure. Use `$(dirname "$0")` to find files next to it.
 
 ### Schema and compatibility
 
-`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. Its root describes what a hook reads on stdin, and `#/$defs/CommentRewrite` what a rewrite prints. Save it beside the hook:
+`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. Its root describes what a hook reads on stdin, and `#/$defs/CommentRewrite` and `#/$defs/IssueCreateRewrite` what a rewrite prints. Save it beside the hook:
 
 ```sh
 linear hook schema > hook.schema.json
@@ -226,7 +230,7 @@ linear hook schema > hook.schema.json
 
 Releases starting with the first one that has the command also publish it at `https://raw.githubusercontent.com/schpet/linear-cli/v<version>/docs/hook.schema.json`.
 
-- The stdin schema is open: no object in it forbids extra keys, so a hook that validates its input keeps working when `linear` adds one. `CommentRewrite` is closed: `body` is its only key.
+- The stdin schema is open: no object in it forbids extra keys, so a hook that validates its input keeps working when `linear` adds one. What a rewrite prints is closed: `body` is `CommentRewrite`'s only key, and `description` `IssueCreateRewrite`'s.
 - Within `v: 1`, changes are only additive: new keys, new operations and new optional fields. A field keeps its meaning, and a flag keeps filling the same field.
 - A change that could break a hook would be a version 2, and a hook only gets it by asking for it in its config. A hook that doesn't ask keeps getting version 1.
 - The schema describes each field's shape, not which combinations a command sends: the schema lets `labelIds` be absent from an `issue.create`, though `issue create` always sends it.
@@ -286,17 +290,20 @@ Hooks see only a comment's text. `issue comment add --attach` uploads the files 
 
 ## Passing data from the caller
 
-A hook sees only the write and its environment, which is the one `linear` was run with. That already says a lot: coding agents export their session IDs, which the [credit example](#example-credit-ai-written-comments) uses to name the agent. When a hook needs something else, have the caller set a variable on the command, and refuse with a message that names it when it's missing; an agent reads the message and retries with the variable set. A variable set only in a `.env` file does not reach the program.
+A hook sees only the write and its environment, which is the one `linear` was run with. That already says a lot: coding agents export their session IDs, which the [credit example](#example-credit-ai-written-comments-and-issues) uses to name the agent. When a hook needs something else, have the caller set a variable on the command, and refuse with a message that names it when it's missing; an agent reads the message and retries with the variable set. A variable set only in a `.env` file does not reach the program.
 
-## Example: credit AI-written comments
+## Example: credit AI-written comments and issues
 
-This global rewrite adds a footer naming the agent that wrote a comment and its session, such as ``_Written with Claude Code, session `3f2a9c1e-…`._``, so a reader can find the transcript later. Coding agents export their session ID to every command they run, and a hook gets `linear`'s environment, so the hook needs nothing from the caller: Claude Code sets `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`, and pi `PI_SESSION_ID` and `PI_MODEL`. An agent started by another inherits the outer one's variables, so the hook checks Codex and pi, which are usually the inner ones, before Claude Code. With none of them set, a person wrote the comment, and the hook prints nothing. It never refuses.
+This global rewrite adds a footer naming the agent that wrote a comment or created an issue, and its session, such as ``_Written with Claude Code, session `3f2a9c1e-…`._``, so a reader can find the transcript later. Coding agents export their session ID to every command they run, and a hook gets `linear`'s environment, so the hook needs nothing from the caller: Claude Code sets `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`, and pi `PI_SESSION_ID` and `PI_MODEL`. An agent started by another inherits the outer one's variables, so the hook checks Codex and pi, which are usually the inner ones, before Claude Code. With none of them set, a person wrote it, and the hook prints nothing. It never refuses.
 
-```sh
-linear issue comment add ENG-123 --body "Fixed in #42."
+```toml
+# ~/.config/linear/linear.toml
+[hooks.credit]
+on = ["comment.create", "issue.create"]
+rewrite = "~/.config/linear/hooks/credit/run"
 ```
 
-Because it runs on every command that adds a comment, it works the same for every agent. It checks its input against the schema and its output against `#/$defs/CommentRewrite`.
+Because it runs on every command that adds a comment or creates an issue, it works the same for every agent. It reads `op` to tell the two apart, checks its input against the schema, and checks its output against `#/$defs/CommentRewrite` or `#/$defs/IssueCreateRewrite`. A new issue without a description keeps the team's template, uncredited.
 
 ```ts
 #!/usr/bin/env -S deno run --quiet --allow-env=CODEX_THREAD_ID,PI_SESSION_ID,PI_MODEL,CLAUDE_CODE_SESSION_ID
@@ -307,13 +314,15 @@ import imported from "./hook.schema.json" with { type: "json" };
 // The round trip drops the literal types TypeScript infers for a JSON import.
 const schema = JSON.parse(JSON.stringify(imported));
 const Protocol = z.fromJSONSchema(schema); // experimental in zod
-const Rewrite = z.fromJSONSchema({ $defs: schema.$defs, $ref: "#/$defs/CommentRewrite" });
-const Envelope = Protocol.pipe(z.object({
-  op: z.literal("comment.create"),
-  input: z.object({ body: z.string() }),
-}));
+const output = (name: string) => z.fromJSONSchema({ $defs: schema.$defs, $ref: `#/$defs/${name}` });
+const CommentRewrite = output("CommentRewrite");
+const IssueCreateRewrite = output("IssueCreateRewrite");
+const Envelope = Protocol.pipe(z.discriminatedUnion("op", [
+  z.object({ op: z.literal("comment.create"), input: z.object({ body: z.string() }) }),
+  z.object({ op: z.literal("issue.create"), input: z.object({ description: z.string().optional() }) }),
+]));
 
-const { input } = Envelope.parse(JSON.parse(await new Response(Deno.stdin.readable).text()));
+const envelope = Envelope.parse(JSON.parse(await new Response(Deno.stdin.readable).text()));
 
 // An agent started by another inherits the outer one's variables, so check the
 // ones usually started from inside another agent first.
@@ -323,21 +332,36 @@ const [agent, session] = env("CODEX_THREAD_ID") ? ["Codex", env("CODEX_THREAD_ID
   : env("PI_SESSION_ID") ? [pi, env("PI_SESSION_ID")]
   : env("CLAUDE_CODE_SESSION_ID") ? ["Claude Code", env("CLAUDE_CODE_SESSION_ID")]
   : [];
-if (!agent) Deno.exit(0); // a person wrote it: post as written
+if (!agent) Deno.exit(0); // a person wrote it: send as written
 
-const text = input.body.trimEnd();
 const footer = `---\n_Written with ${agent}, session \`${session}\`._`;
-if (text.endsWith(footer)) Deno.exit(0); // already credited
-const body = text === "" ? footer : `${text}\n\n${footer}`;
-console.log(JSON.stringify(Rewrite.parse({ body })));
+const credit = (text: string) => {
+  text = text.trimEnd();
+  if (text.endsWith(footer)) Deno.exit(0); // already credited
+  return text === "" ? footer : `${text}\n\n${footer}`;
+};
+
+if (envelope.op === "comment.create") {
+  console.log(JSON.stringify(CommentRewrite.parse({ body: credit(envelope.input.body) })));
+} else if (envelope.input.description !== undefined) {
+  console.log(JSON.stringify(IssueCreateRewrite.parse({ description: credit(envelope.input.description) })));
+}
 ```
 
-To have a person approve the final text before it is posted, preview it, show it to them, then post the approved file:
+To have a person approve the final text before it is sent, preview it, show it to them, then send the approved file. Show it only when the preview succeeded: a failed preview still leaves an empty `approved.md`, and an empty file sends no text at all.
 
 ```sh
-linear issue comment add ENG-123 --body-file draft.md --dry-run | jq -j .input.body > approved.md
+set -o pipefail
+linear issue comment add ENG-123 --body-file draft.md --dry-run \
+  | jq -j .input.body > approved.md || exit
 # show approved.md; once it is approved:
 linear issue comment add ENG-123 --body-file approved.md
+
+# an issue: -e also fails when the create sends no description
+linear issue create -t "Crash on save" --description-file draft.md --dry-run \
+  | jq -ej '.input.description | strings' > approved.md || exit
+# show approved.md; once it is approved:
+linear issue create -t "Crash on save" --description-file approved.md
 ```
 
-Run both from the same session, so the footer comes out the same: the second time the hook finds it and leaves the text alone, so what is posted is what was approved, and checks still run on it. With `--attach`, pass the same files both times: their links are added after the approved text. A rewrite that would change the text again on the second run needs `--skip-hook <ID>` there, with the person's agreement.
+Run both from the same session, so the footer comes out the same: the second time the hook finds it and leaves the text alone, so what is sent is what was approved, and checks still run on it. With `--attach`, pass the same files both times: their links are added after the approved text. A rewrite that would change the text again on the second run needs `--skip-hook <ID>` there, with the person's agreement.
