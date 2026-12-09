@@ -34,7 +34,7 @@ fn update(ctx: &Ctx, args: &IssueUpdate) -> Result<()> {
         id: identifier,
         input: changes,
     };
-    let Some(write) = crate::hook::prepare_issue(ctx, &args.hook, variables)? else {
+    let Some(write) = crate::hook::prepare(ctx, &args.hook, variables)? else {
         return Ok(());
     };
     let issue = ctx.spin(true, backend.update(write))?;

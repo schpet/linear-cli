@@ -51,7 +51,7 @@ fn scopes(config: &HookConfig) -> Vec<(Option<&str>, &Scope)> {
 fn a_problem_stops_the_operations_it_can_be_traced_to() {
     let config = project(
         "[hooks.typo]\non = [\"comment.create\"]\ncheck = \"hooks/typo/run\"\nenabled = true\n\
-         [hooks.rewrite]\non = [\"issue.create\"]\nrewrite = \"hooks/rewrite/run\"\n\
+         [hooks.rewrite]\non = [\"issue.update\"]\nrewrite = \"hooks/rewrite/run\"\n\
          [hooks.twice]\non = [\"issue.update\", \"issue.update\"]\ncheck = \"hooks/twice/run\"\n\
          [hooks.\"bad id\"]\non = [\"issue.update\"]\ncheck = \"hooks/bad/run\"\n\
          [hooks.no-on]\ncheck = \"hooks/no-on/run\"\n\
@@ -66,7 +66,7 @@ fn a_problem_stops_the_operations_it_can_be_traced_to() {
             (Some("empty"), &Scope::Every),
             (Some("no-on"), &Scope::Every),
             (Some("number"), &Scope::Every),
-            (Some("rewrite"), &Scope::Ops(vec![Op::IssueCreate])),
+            (Some("rewrite"), &Scope::Ops(vec![Op::IssueUpdate])),
             (Some("twice"), &Scope::Ops(vec![Op::IssueUpdate])),
             (Some("typo"), &Scope::Ops(vec![Op::CommentCreate])),
         ]
@@ -190,4 +190,41 @@ fn a_repeated_unknown_operation_is_a_repeat() {
     // The note names it once.
     assert_eq!(config.notes.len(), 1);
     assert_eq!(config.notes[0].matches("issue.delete").count(), 1);
+}
+
+#[test]
+fn a_rewrite_runs_on_comments_and_new_issues_but_not_updates() {
+    let config = project(
+        "[hooks.comment]\non = [\"comment.create\"]\nrewrite = \"hooks/comment/run\"\n\
+         [hooks.create]\non = [\"issue.create\"]\nrewrite = \"hooks/create/run\"\n\
+         [hooks.both]\non = [\"issue.create\", \"comment.create\"]\nrewrite = \"hooks/both/run\"\n\
+         [hooks.later]\non = [\"issue.create\", \"issue.delete\"]\nrewrite = \"hooks/later/run\"\n\
+         [hooks.update]\non = [\"comment.create\", \"issue.update\"]\nrewrite = \"hooks/update/run\"\n",
+    );
+    let runs = config
+        .hooks
+        .iter()
+        .map(|hook| (hook.id.as_str(), hook.on.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        runs,
+        [
+            ("both", vec![Op::IssueCreate, Op::CommentCreate]),
+            ("comment", vec![Op::CommentCreate]),
+            ("create", vec![Op::IssueCreate]),
+            ("later", vec![Op::IssueCreate]),
+        ]
+    );
+    // An update anywhere in `on` stops every operation the hook names.
+    assert_eq!(
+        scopes(&config),
+        [(
+            Some("update"),
+            &Scope::Ops(vec![Op::IssueUpdate, Op::CommentCreate])
+        )]
+    );
+    assert_eq!(
+        config.problems[0].message,
+        "invalid config file /repo/.linear.toml: [hooks.update]: a rewrite can only be on `comment.create` and `issue.create`"
+    );
 }

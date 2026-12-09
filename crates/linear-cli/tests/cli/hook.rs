@@ -31,6 +31,24 @@ fn appending(text: &str) -> String {
 /// A comment rewrite hook `credit` in the global config.
 const CREDIT: &str = "[hooks.credit]\non = [\"comment.create\"]\nrewrite = \"~/credit/run\"\n";
 
+/// A rewrite hook `credit` on comments and new issues in the global config.
+const CREDIT_BOTH: &str =
+    "[hooks.credit]\non = [\"issue.create\", \"comment.create\"]\nrewrite = \"~/credit/run\"\n";
+
+/// A rewrite on both that appends `text` to a comment's body or to a new
+/// issue's description, and prints nothing for an issue without one. The
+/// texts hold no escaped quotes.
+fn crediting(text: &str) -> String {
+    format!(
+        r#"input=$(cat)
+case "$input" in
+  *'"op":"comment.create"'*) printf '%s\n' "$input" | {comment} ;;
+  *'"description":'*) printf '%s\n' "$input" | sed 's/^.*"description":"\([^"]*\)".*$/{{"description":"\1{text}"}}/' ;;
+esac"#,
+        comment = appending(text)
+    )
+}
+
 fn created_issue() -> Value {
     json!({ "issueCreate": { "success": true, "issue": {
         "id": "issue-new-id", "identifier": "ENG-7", "title": "Plain",
@@ -204,6 +222,88 @@ fn a_rewrite_prints_only_the_body_and_keeps_the_target() {
     );
 }
 
+/// One rewrite credits comments and new issues; the checks see the credited
+/// description, and the preview is the write that is sent.
+#[test]
+fn a_rewrite_replaces_a_new_issues_description_and_checks_see_it() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api)
+        .env("LINEAR_TEAM_ID", "ENG")
+        .env("LINEAR_ISSUE_CREATE_ASSIGN_SELF", "never")
+        .file(
+            GLOBAL_CONFIG,
+            &format!(
+                "{CREDIT_BOTH}[hooks.gate]\non = [\"issue.create\"]\ncheck = \"~/gate/run\"\n"
+            ),
+        )
+        .script("home/credit/run", &crediting(" -- credit"))
+        .script("home/gate/run", &saving("gate", "exit 0"));
+    let args = [
+        "issue",
+        "create",
+        "--no-interactive",
+        "-t",
+        "Plain",
+        "-d",
+        "Steps",
+    ];
+    api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"));
+    let preview = cli.run(&[&args[..], &["--dry-run"]].concat());
+    preview.success();
+    assert!(!sent(&api, "CreateIssue"));
+    let preview: Value = serde_json::from_str(&preview.stdout).expect("envelope");
+
+    api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"))
+        .on("CreateIssue", created_issue());
+    cli.run(&args).success();
+    let input = api.variables("CreateIssue")["input"].clone();
+    assert_eq!(input["description"], "Steps -- credit");
+    assert_eq!(preview["input"], input);
+    assert_eq!(seen(&cli, "gate")["input"], input);
+
+    api.on("AddComment", created_comment());
+    cli.run(&comment_add(&[])).success();
+    assert_eq!(api.variables("AddComment")["input"]["body"], "Hi -- credit");
+}
+
+/// Linear fills an omitted description from the team's template, so a
+/// rewrite can replace only a description the command sends.
+#[test]
+fn a_rewrite_cannot_add_a_description_the_create_does_not_send() {
+    let sandbox = |api: &MockLinear, script: &str| {
+        Cli::for_api(api)
+            .env("LINEAR_TEAM_ID", "ENG")
+            .env("LINEAR_ISSUE_CREATE_ASSIGN_SELF", "never")
+            .file(GLOBAL_CONFIG, CREDIT_BOTH)
+            .script("home/credit/run", script)
+    };
+    let api = MockLinear::start();
+    api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"))
+        .on("CreateIssue", created_issue());
+    sandbox(&api, &crediting(" -- credit"))
+        .run(&CREATE)
+        .success();
+    let input = api.variables("CreateIssue")["input"].clone();
+    assert!(input.get("description").is_none(), "{input}");
+    assert_eq!(input["useDefaultTemplate"], true);
+
+    for (output, message) in [
+        (
+            "echo '{\"description\":\"Credit\"}'",
+            "Hook credit printed a description, but this issue.create sends none",
+        ),
+        ("echo '{\"body\":\"Credit\"}'", "unknown field `body`"),
+    ] {
+        let api = MockLinear::start();
+        api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"));
+        sandbox(&api, output)
+            .run(&CREATE)
+            .failure()
+            .stderr_has(message);
+        assert!(!sent(&api, "CreateIssue"), "{output}");
+    }
+}
+
 #[test]
 fn an_invalid_rewrite_or_checker_output_sends_nothing() {
     for (output, message) in [
@@ -266,8 +366,8 @@ fn an_invalid_rewrite_or_checker_output_sends_nothing() {
 fn config_check_names_each_problem_and_notes_unknown_operations() {
     for (config, message) in [
         (
-            "[hooks.x]\non = [\"issue.create\"]\nrewrite = \"x/run\"\n",
-            "a rewrite can only be `on = [\"comment.create\"]`",
+            "[hooks.x]\non = [\"issue.create\", \"issue.update\"]\nrewrite = \"x/run\"\n",
+            "a rewrite can only be on `comment.create` and `issue.create`",
         ),
         (
             "[hooks.x]\non = [\"issue.create\"]\ncheck = \"x/run\"\nenabled = true\n",
@@ -834,8 +934,10 @@ fn hook_schema_needs_no_login_or_config_and_matches_the_committed_copy() {
         .map(|branch| branch["properties"]["op"]["const"].clone())
         .collect::<Vec<_>>();
     assert_eq!(ops, ["issue.create", "issue.update", "comment.create"]);
-    // The docs point rewrites at this fragment.
-    assert!(schema["$defs"]["CommentCreateInput"].is_object());
+    // The docs point at these fragments.
+    for name in ["CommentCreateInput", "CommentRewrite", "IssueCreateRewrite"] {
+        assert!(schema["$defs"][name].is_object(), "{name}");
+    }
     // Descriptions are for hook authors, not rustdoc.
     fn descriptions(value: &Value, found: &mut Vec<String>) {
         match value {
@@ -1050,7 +1152,8 @@ fn a_failed_save_is_reported_and_names_no_file() {
 }
 
 /// The description typed in the `-i` wizard, at its prompt or in the
-/// editor, survives a refusal of the issue.
+/// editor, survives a refusal of the issue as typed, before a rewrite
+/// credited it.
 #[test]
 fn a_description_typed_in_the_wizard_is_saved_when_a_hook_refuses_the_issue() {
     for (answer, editor) in [("Fix the login page\r", None), ("e\r", Some("My draft"))] {
@@ -1070,6 +1173,8 @@ fn a_description_typed_in_the_wizard_is_saved_when_a_hook_refuses_the_issue() {
                 } }),
             );
         let cli = sandbox_tmp(drafting(&api, REFUSING))
+            .file(GLOBAL_CONFIG, &format!("{CREDIT_BOTH}{GATE}"))
+            .script("home/credit/run", &crediting(" -- credit"))
             .stub_bin("git", "exit 1")
             .stub_bin("jj", "exit 1");
         let run = cli.run_tty(
@@ -1107,7 +1212,7 @@ fn a_description_typed_in_the_wizard_is_saved_when_a_hook_refuses_the_issue() {
         .success();
         assert_eq!(
             api.variables("CreateIssue")["input"]["description"],
-            text.as_str()
+            format!("{text} -- credit")
         );
     }
 }

@@ -262,46 +262,116 @@ fn the_schema_is_open_and_has_no_enums() {
         }
     }
     let mut schema = schema();
-    schema["$defs"]
-        .as_object_mut()
-        .expect("$defs")
-        .shift_remove("CommentRewrite")
-        .expect("the rewrite output is defined");
+    let defs = schema["$defs"].as_object_mut().expect("$defs");
+    for name in ["CommentRewrite", "IssueCreateRewrite"] {
+        defs.shift_remove(name)
+            .unwrap_or_else(|| panic!("{name} is defined"));
+    }
     walk("#", &schema);
 }
 
-/// A rewrite prints exactly `{"body": "…"}` with a body that is not blank,
-/// closed like the CLI's decoder.
+/// A rewrite prints exactly one text field, not blank, closed like the CLI's
+/// decoder; an operation that can only be checked has no output.
 #[test]
-fn the_rewrite_output_is_closed_and_holds_only_the_body() {
+fn each_rewrite_output_is_closed_and_holds_only_its_field() {
     let schema = schema();
-    let rewrite = &schema["$defs"]["CommentRewrite"];
-    assert_eq!(rewrite["type"], "object");
-    assert_eq!(rewrite["additionalProperties"], false);
-    assert_eq!(rewrite["required"], json!(["body"]));
+    let outputs = Op::ALL
+        .into_iter()
+        .map(|op| (op, rewrite(op).map(|output| output.name)))
+        .collect::<Vec<_>>();
     assert_eq!(
-        rewrite["properties"],
-        json!({ "body": {
-            "type": "string",
-            "description": "Blank text is refused: a rewrite cannot empty a comment.",
-            "pattern": "[^\\s\\u0085]"
-        } })
+        outputs,
+        [
+            (Op::IssueCreate, Some("IssueCreateRewrite")),
+            (Op::IssueUpdate, None),
+            (Op::CommentCreate, Some("CommentRewrite")),
+        ]
     );
-    let keys = rewrite
-        .as_object()
-        .expect("an object")
-        .keys()
-        .map(String::as_str)
-        .collect::<BTreeSet<_>>();
+    for (name, field, blank) in [
+        ("CommentRewrite", "body", "a comment"),
+        ("IssueCreateRewrite", "description", "a description"),
+    ] {
+        let output = &schema["$defs"][name];
+        assert_eq!(output["type"], "object", "{name}");
+        assert_eq!(output["additionalProperties"], false, "{name}");
+        assert_eq!(output["required"], json!([field]), "{name}");
+        assert_eq!(
+            output["properties"],
+            json!({ field: {
+                "type": "string",
+                "description": format!("Blank text is refused: a rewrite cannot empty {blank}."),
+                "pattern": "[^\\s\\u0085]"
+            } }),
+            "{name}"
+        );
+        let keys = output
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            keys,
+            BTreeSet::from([
+                "type",
+                "properties",
+                "required",
+                "additionalProperties",
+                "description"
+            ]),
+            "{name}"
+        );
+    }
+}
+
+fn issue_rewrite(description: &str) -> IssueCreateRewrite {
+    IssueCreateRewrite {
+        description: description.to_owned(),
+    }
+}
+
+/// An omitted description is Linear's to fill from a template, and a cleared
+/// one is the caller's choice: a rewrite replaces only text the command sets.
+#[test]
+fn an_issue_rewrite_replaces_only_a_description_the_command_sets() {
+    let mut written = create(Fill::Minimal);
+    written.input.description = Edit::Set("Steps.".to_owned());
+    let rewritten = issue_rewrite("\u{feff}Steps.\n\n_Credit._\n\n")
+        .apply(&written)
+        .expect("replaces a set description");
+    let mut expected = written.clone();
+    expected.input.description = Edit::Set("Steps.\n\n_Credit._".to_owned());
     assert_eq!(
-        keys,
-        BTreeSet::from([
-            "type",
-            "properties",
-            "required",
-            "additionalProperties",
-            "description"
-        ])
+        serde_json::to_value(&rewritten).expect("encodes"),
+        serde_json::to_value(&expected).expect("encodes")
+    );
+
+    for description in [Edit::Unchanged, Edit::Clear] {
+        let mut written = create(Fill::Set);
+        written.input.description = description;
+        let error = issue_rewrite("Credit.")
+            .apply(&written)
+            .expect_err("nothing to replace");
+        assert!(error.contains("sends none"), "{error}");
+    }
+}
+
+/// Blank as the published pattern sees it, which also counts U+FEFF and
+/// U+0085; indentation inside the text is kept.
+#[test]
+fn an_issue_rewrite_cannot_blank_the_description() {
+    let mut written = create(Fill::Minimal);
+    written.input.description = Edit::Set("Steps.".to_owned());
+    for blank in ["", " \n\t", " \u{feff}", "\u{85}", "\u{feff}\u{2003}"] {
+        let error = issue_rewrite(blank).apply(&written).expect_err("blank");
+        assert_eq!(error, "left the description blank", "{blank:?}");
+    }
+    let indented = issue_rewrite("    code\n- item")
+        .apply(&written)
+        .expect("indented Markdown");
+    assert_eq!(
+        indented.input.description,
+        Edit::Set("    code\n- item".to_owned())
     );
 }
 

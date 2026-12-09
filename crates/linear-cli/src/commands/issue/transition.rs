@@ -216,7 +216,7 @@ pub(super) fn approve(
     update: UpdateIssueVariables,
 ) -> Result<Option<Prepared<UpdateIssueVariables>>> {
     crate::hook::preflight(ctx, hook, Op::IssueUpdate)?;
-    crate::hook::prepare_issue(ctx, hook, update)
+    crate::hook::prepare(ctx, hook, update)
 }
 
 /// Sends the move the hooks approved.
