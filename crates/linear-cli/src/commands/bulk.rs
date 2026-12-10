@@ -4,9 +4,10 @@ use std::{collections::HashSet, io::Read, path::Path};
 
 use futures_util::{StreamExt, stream};
 
-use crate::cli::BulkArgs;
+use crate::cli::{BulkArgs, HookArgs};
 use crate::ctx::Ctx;
 use crate::error::{Error, Failure, Result};
+use crate::hook::{Approval, Batch};
 
 pub struct BulkInput<'a> {
     pub argv: Option<&'a [String]>,
@@ -247,6 +248,47 @@ fn skip_reason(skipped: &[Skipped]) -> &'static str {
 /// `count` of `noun`, as in `1 issue` or `3 issues`.
 pub fn count(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}
+
+/// The found items, each with its write that passed the hooks, and the
+/// approval that sends them.
+pub type Proposed<T, P> = (Vec<(Found<T>, P)>, Approval);
+
+/// Runs the hooks on the write `add` proposes for each found item, in input
+/// order, before any is sent: one refusal fails the whole command and sends
+/// nothing. `None` when `--dry-run` printed the writes instead, unless some
+/// listed `noun`s (singular) were `missing`: then the dry run fails as the
+/// real run would, with the combined class of their failures, after
+/// printing the writes of the others. The caller approves each pending
+/// write with the [`Approval`].
+pub fn prepare<T, P>(
+    ctx: &Ctx,
+    hook: &HookArgs,
+    found: Vec<Found<T>>,
+    missing: &[Skipped],
+    noun: &str,
+    mut add: impl FnMut(&mut Batch<'_>, &T) -> Result<P>,
+) -> Result<Option<Proposed<T, P>>> {
+    let mut batch = Batch::new(ctx, hook)?;
+    let mut items = Vec::with_capacity(found.len());
+    for found in found {
+        let pending = add(&mut batch, &found.item)?;
+        items.push((found, pending));
+    }
+    if let Some(approval) = batch.finish()? {
+        return Ok(Some((items, approval)));
+    }
+    match Failure::fold(missing.iter().map(|skipped| skipped.failure)) {
+        None => Ok(None),
+        Some(failure) => Err(Error::failed(
+            failure,
+            format!(
+                "{} could not be {}",
+                count(missing.len(), noun),
+                skip_reason(missing)
+            ),
+        )),
+    }
 }
 
 /// Runs `op` for every item, five at a time, keeping the input order in the

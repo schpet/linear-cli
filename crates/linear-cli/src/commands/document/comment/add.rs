@@ -10,10 +10,9 @@ pub fn run(ctx: &Ctx, args: &DocumentCommentAdd) -> Result<()> {
 }
 
 fn add(ctx: &Ctx, args: &DocumentCommentAdd) -> Result<()> {
-    crate::hook::preflight(ctx, &args.hook, crate::hook::Op::CommentCreate)?;
+    crate::hook::preflight(ctx, &args.hook, &[crate::hook::Op::CommentCreate], &[])?;
     let document = crate::commands::document::common::reference(ctx, &args.document)?;
     let body = comment_add::resolve_body(args.body.as_deref(), args.body_file.as_ref())?;
-    comment_add::check_parent(args.reply_to.as_deref())?;
     if body.is_none() {
         comment_add::require_editor(ctx)?;
     }
@@ -38,7 +37,13 @@ fn add(ctx: &Ctx, args: &DocumentCommentAdd) -> Result<()> {
                 &format!("document \"{}\"", target.title),
                 args.reply_to.as_deref(),
             );
-            match comment_add::write_in_editor(ctx, "", args.confirm.yes, &question)? {
+            match comment_add::write_in_editor(
+                ctx,
+                "",
+                args.confirm.yes,
+                args.hook.dry_run,
+                &question,
+            )? {
                 Some(body) => (body, Source::Typed),
                 None => return Ok(()),
             }
@@ -49,10 +54,10 @@ fn add(ctx: &Ctx, args: &DocumentCommentAdd) -> Result<()> {
         document_content_id: target.document_content_id,
     };
     let input = comment_add::build_input(target, body, args.reply_to.as_deref(), None);
-    let Some(write) = comment_add::prepare(ctx, &args.hook, input, source)? else {
+    let Some(write) = comment_add::prepare(ctx, &args.hook, input, source, Vec::new())? else {
         return Ok(());
     };
-    let comment = ctx.spin(true, comment_add::create(client, write))?;
+    let comment = ctx.spin(true, comment_add::create(client, write.comment))?;
     ctx.print(comment_add::output(
         "document",
         &document,

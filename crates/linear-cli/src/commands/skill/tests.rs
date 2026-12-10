@@ -216,9 +216,16 @@ fn every_example_in_the_guide_parses() {
     assert!(examples.len() > 40, "found {} examples", examples.len());
     for example in examples {
         let root = cli::command();
+        // A placeholder for an argument that must be a UUID stands for one.
+        let words = shell_words(&example)
+            .into_iter()
+            .map(|word| match word.as_str() {
+                "<COMMENT>" | "<REPLY>" => "00000000-0000-4000-8000-000000000000".to_owned(),
+                _ => word,
+            });
         let matches = root
             .clone()
-            .try_get_matches_from(shell_words(&example))
+            .try_get_matches_from(words)
             .unwrap_or_else(|error| {
                 panic!("the guide's example does not parse: {example}\n{error}")
             });

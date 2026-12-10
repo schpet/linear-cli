@@ -214,19 +214,15 @@ pub(super) fn approve(
     ctx: &Ctx,
     hook: &HookArgs,
     update: UpdateIssueVariables,
-) -> Result<Option<Prepared<UpdateIssueVariables>>> {
-    crate::hook::preflight(ctx, hook, Op::IssueUpdate)?;
-    crate::hook::prepare(ctx, hook, update)
+) -> Result<Option<Prepared<UpdateIssueState>>> {
+    crate::hook::preflight(ctx, hook, &[Op::IssueUpdate], &[])?;
+    crate::hook::prepare::<UpdateIssueState>(ctx, hook, update)
 }
 
 /// Sends the move the hooks approved.
-pub(super) async fn send(
-    client: &LinearClient,
-    write: Prepared<UpdateIssueVariables>,
-) -> Result<()> {
-    let variables = write.into_inner();
-    let identifier = variables.id.clone();
-    let response: std::result::Result<UpdateIssueState, _> = client.mutate(variables).await;
+pub(super) async fn send(client: &LinearClient, write: Prepared<UpdateIssueState>) -> Result<()> {
+    let identifier = write.variables().id.clone();
+    let response = client.mutate(write).await;
     let response = match response {
         Ok(response) => response,
         Err(failure) => {
@@ -311,7 +307,7 @@ pub fn run(ctx: &Ctx, verb: Verb, args: &IssueTransition) -> Result<()> {
 }
 
 fn named(ctx: &Ctx, verb: Verb, input: &IssueRef, hook: &HookArgs) -> Result<()> {
-    crate::hook::check_skips(ctx, hook, Op::IssueUpdate)?;
+    crate::hook::preflight(ctx, hook, &[], &[Op::IssueUpdate])?;
     run_for(ctx, verb, super::require(ctx, input)?, hook)
 }
 

@@ -98,20 +98,30 @@ pub struct CreateInitiativeVariables {
     pub input: InitiativeCreateInput,
 }
 
-#[derive(cynic::InputObject, Clone, Debug, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "InitiativeCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The initiative the command proposes to create; `description` is a short plain-text summary. References are Linear UUIDs."
+)]
 pub struct InitiativeCreateInput {
     pub name: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub status: Option<InitiativeStatus>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub target_date: Option<TimelessDate>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
 }
@@ -207,11 +217,16 @@ pub struct AddVariables {
     pub input: InitiativeToProjectCreateInput,
 }
 
-#[derive(cynic::InputObject, Clone, Debug)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "InitiativeToProjectCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The initiative and project to link, as Linear UUIDs, and the project's place in the initiative when the command sets one."
+)]
 pub struct InitiativeToProjectCreateInput {
     pub initiative_id: String,
     pub project_id: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub sort_order: Option<Float>,
 }
@@ -359,21 +374,32 @@ pub struct CurrentInitiative {
     pub color: Option<String>,
 }
 
-#[derive(cynic::InputObject, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "InitiativeUpdateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The initiative fields the command changes; an omitted field is left as it is. References are Linear UUIDs."
+)]
 pub struct InitiativeUpdateInput {
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub status: Option<InitiativeStatus>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub target_date: Option<TimelessDate>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
 }
@@ -611,6 +637,11 @@ pub enum InitiativeStatus {
     #[cynic(fallback)]
     Unknown(String),
 }
+
+crate::graphql::scalars::open_enum_schema!(
+    InitiativeStatus,
+    "`Active`, `Canceled`, `Completed`, `Planned`, `Proposed`"
+);
 
 impl InitiativeStatus {
     pub fn as_str(&self) -> &str {

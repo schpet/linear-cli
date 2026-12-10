@@ -8,6 +8,7 @@ use crate::graphql::operations::initiative::{
     ArchivedLookupVariables, GetInitiativeForUnarchive, UnarchiveDetail, UnarchiveInitiative,
     UnarchiveVariables,
 };
+use crate::hook::Op;
 use crate::refs::{self, initiative::Archived};
 
 pub fn run(ctx: &Ctx, args: &InitiativeUnarchive) -> Result<()> {
@@ -15,7 +16,9 @@ pub fn run(ctx: &Ctx, args: &InitiativeUnarchive) -> Result<()> {
 }
 
 fn unarchive(ctx: &Ctx, args: &InitiativeUnarchive) -> Result<()> {
-    if !args.confirm.yes {
+    // An initiative that is not archived proposes no write.
+    crate::hook::preflight(ctx, &args.hook, &[], &[Op::InitiativeUnarchive])?;
+    if !args.confirm.yes && !args.hook.dry_run {
         ctx.require_tty("for confirmation", "--yes")?;
     }
     let original = &args.initiative_id;
@@ -26,18 +29,24 @@ fn unarchive(ctx: &Ctx, args: &InitiativeUnarchive) -> Result<()> {
         details(client, &id, original).await
     })?;
     if detail.archived_at.is_none() {
-        return ctx.print(format!("Initiative \"{}\" is not archived.\n", detail.name));
+        return outcome::unchanged(
+            ctx,
+            args.hook.dry_run,
+            &format!("Initiative \"{}\" is not archived.\n", detail.name),
+        );
     }
     let question = format!("Unarchive initiative \"{}\"?", detail.name);
-    if !args.confirm.yes && !ctx.confirm(&question, "--yes")? {
+    if !args.confirm.yes && !args.hook.dry_run && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
-    let result: UnarchiveInitiative = ctx.spin(
-        true,
-        client.mutate(UnarchiveVariables {
-            id: detail.id.inner().to_owned(),
-        }),
-    )?;
+    let variables = UnarchiveVariables {
+        id: detail.id.inner().to_owned(),
+    };
+    let Some(write) = crate::hook::prepare::<UnarchiveInitiative>(ctx, &args.hook, variables)?
+    else {
+        return Ok(());
+    };
+    let result: UnarchiveInitiative = ctx.spin(true, client.mutate(write))?;
     if !result.initiative_unarchive.success {
         return Err(Error::new("Linear did not unarchive the initiative"));
     }

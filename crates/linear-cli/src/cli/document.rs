@@ -119,6 +119,8 @@ pub struct DocumentCreate {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::YesArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -164,6 +166,8 @@ pub struct DocumentUpdate {
     pub force: bool,
     #[command(flatten)]
     pub confirm: super::YesArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -175,6 +179,8 @@ pub struct DocumentDelete {
     pub confirm: super::ConfirmArgs,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -205,7 +211,7 @@ pub struct DocumentCommentAdd {
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub body_file: Option<TextSource>,
     /// Reply to this top-level comment (by ID)
-    #[arg(long, short = 'p', visible_alias = "parent", value_name = "COMMENT", value_parser = NonBlank)]
+    #[arg(long, short = 'p', visible_alias = "parent", value_name = "COMMENT", value_parser = super::values::parent_comment_id)]
     pub reply_to: Option<String>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,

@@ -6,16 +6,27 @@ use crate::commands::outcome;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::issue::{AttachmentLinkURL, LinkVariables, LinkedAttachment};
+use crate::hook::{Op, Prepared};
 
 pub fn run(ctx: &Ctx, args: &IssueLink) -> Result<()> {
     link(ctx, args).context("Failed to link URL")
 }
 
 fn link(ctx: &Ctx, args: &IssueLink) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::AttachmentLink], &[])?;
     let url = checked(&args.url)?;
     let identifier = super::require(ctx, &args.issue_id)?;
     let client = ctx.client()?;
-    let attachment = ctx.block_on(submit(client, &identifier, url, args.title.as_deref()))?;
+    let issue_id = ctx.block_on(id::fetch(client, &identifier))?;
+    let variables = LinkVariables {
+        issue_id,
+        url: url.to_owned(),
+        title: args.title.clone(),
+    };
+    let Some(write) = crate::hook::prepare::<AttachmentLinkURL>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let attachment = ctx.block_on(submit(client, write))?;
     ctx.print(outcome::done(
         "Linked",
         "issue",
@@ -38,18 +49,9 @@ pub fn checked(url: &str) -> Result<&str, Error> {
 }
 async fn submit(
     client: &LinearClient,
-    identifier: &str,
-    url: &str,
-    title: Option<&str>,
+    write: Prepared<AttachmentLinkURL>,
 ) -> Result<LinkedAttachment, Error> {
-    let issue_id = id::fetch(client, identifier).await?;
-    let result: AttachmentLinkURL = client
-        .mutate(LinkVariables {
-            issue_id,
-            url: url.to_owned(),
-            title: title.map(str::to_owned),
-        })
-        .await?;
+    let result: AttachmentLinkURL = client.mutate(write).await?;
     if !result.attachment_link_url.success {
         return Err(Error::new("Linear did not link the URL to the issue"));
     }

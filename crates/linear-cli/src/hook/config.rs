@@ -24,7 +24,7 @@ struct Definition {
     rewrite: Option<String>,
 }
 
-const HINT: &str = "Declare each hook as [hooks.<id>] with `on = [\"issue.create\", \"issue.update\" or \"comment.create\"]` and exactly one of `check = \"path\"` or `rewrite = \"path\"`.";
+const HINT: &str = "Declare each hook as [hooks.<id>] with `on`, a list of operations such as `[\"issue.create\", \"comment.create\"]` (`linear hook schema` lists them all), and exactly one of `check = \"path\"` or `rewrite = \"path\"`.";
 
 pub(super) const OWN_DIRECTORY_HINT: &str = "Give the hook's program a directory of its own: every file beside it is part of what is trusted.";
 
@@ -255,25 +255,24 @@ fn tier_hooks(
         }
         let fails =
             |message: &str| Outcome::Fails(invalid(Some(id), Scope::Ops(ops.clone()), message));
-        let outcome = match definition_hook(
-            id,
-            definition,
-            &ops,
-            repeated,
-            directory,
-            home,
-        ) {
+        let outcome = match definition_hook(id, definition, &ops, repeated, directory, home) {
             Err(Failure::Invalid(message)) => fails(&message),
             Err(Failure::OwnDirectory(message)) => Outcome::Fails(Problem {
                 hint: OWN_DIRECTORY_HINT.to_owned(),
                 ..invalid(Some(id), Scope::Ops(ops.clone()), &message)
             }),
-            Err(Failure::RewriteOnUpdate) => Outcome::Fails(Problem {
-                hint: "Use `check` to accept or refuse issue updates; a rewrite can replace a comment's body or a new issue's description.".to_owned(),
+            Err(Failure::UnsupportedRewrite(unsupported)) => Outcome::Fails(Problem {
+                hint: format!(
+                    "Use `check` to accept or refuse them. A rewrite replaces the Markdown a write sends, so it can be on {}.",
+                    quoted_ops(Op::ALL.into_iter().filter(|op| op.rewritable()))
+                ),
                 ..invalid(
                     Some(id),
                     Scope::Ops(ops.clone()),
-                    "a rewrite can only be on `comment.create` and `issue.create`",
+                    &format!(
+                        "{} can only be checked, not rewritten",
+                        quoted_ops(unsupported.into_iter())
+                    ),
                 )
             }),
             Ok((phase, program)) => Outcome::Runs(Hook {
@@ -361,7 +360,18 @@ fn is_format(c: char) -> bool {
 enum Failure {
     Invalid(String),
     OwnDirectory(String),
-    RewriteOnUpdate,
+    /// A rewrite on these operations, which can only be checked.
+    UnsupportedRewrite(Vec<Op>),
+}
+
+/// `ops` as `` `a`, `b` and `c` ``.
+fn quoted_ops(ops: impl Iterator<Item = Op>) -> String {
+    let ops = ops.map(|op| format!("`{op}`")).collect::<Vec<_>>();
+    match ops.as_slice() {
+        [] => unreachable!("a list of operations is never empty"),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// The phase and program of a definition on the known `ops`.
@@ -398,8 +408,13 @@ fn definition_hook(
             ));
         }
     };
-    if phase == Phase::Rewrite && !ops.iter().all(|op| op.rewritable()) {
-        return Err(Failure::RewriteOnUpdate);
+    let unsupported = ops
+        .iter()
+        .copied()
+        .filter(|op| !op.rewritable())
+        .collect::<Vec<_>>();
+    if phase == Phase::Rewrite && !unsupported.is_empty() {
+        return Err(Failure::UnsupportedRewrite(unsupported));
     }
     let program = program_path(&path, directory, home).map_err(Failure::Invalid)?;
     if program

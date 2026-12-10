@@ -1,7 +1,7 @@
 //! The `project` command group.
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear, assert_json};
+use crate::support::{Cli, MockLinear, assert_json, hooks};
 
 const ID: &str = "85d3dad6-136e-49ff-9593-33dc4b22b5ee";
 const TEAM_ID: &str = "00000000-0000-4000-9000-000000002501";
@@ -69,6 +69,14 @@ fn created() -> Value {
             }
         }
     })
+}
+
+/// `created()` with the ID the CLI chose for the project, as Linear
+/// creates a project under the `id` it is given.
+fn created_as_chosen(variables: &Value) -> Value {
+    let mut data = created();
+    data["projectCreate"]["project"]["id"] = variables["input"]["id"].clone();
+    data
 }
 
 fn updated() -> Value {
@@ -528,7 +536,7 @@ fn create_adds_the_project_to_an_initiative() {
     let initiative = "00000000-0000-4000-9000-000000002509";
     let api = MockLinear::start();
     api.on("ResolveTeam", team("SRC", TEAM_ID))
-        .on("CreateProject", created())
+        .on_with("CreateProject", created_as_chosen)
         .on(
             "AddProjectToInitiative",
             json!({ "initiativeToProjectCreate": { "success": true } }),
@@ -545,9 +553,58 @@ fn create_adds_the_project_to_an_initiative() {
             initiative,
         ])
         .success();
+    // The link names the ID the project was created under.
+    let chosen = api.variables("CreateProject")["input"]["id"].clone();
+    let chosen_id = chosen
+        .as_str()
+        .expect("the project is created under a chosen ID");
+    assert_eq!(chosen_id.len(), 36, "{chosen_id}");
+    assert_eq!(
+        chosen_id.as_bytes()[14],
+        b'4',
+        "a version 4 UUID: {chosen_id}"
+    );
     assert_eq!(
         api.variables("AddProjectToInitiative"),
-        json!({ "input": { "initiativeId": initiative, "projectId": ID } })
+        json!({ "input": { "initiativeId": initiative, "projectId": chosen } })
+    );
+}
+
+#[test]
+fn create_without_an_initiative_lets_linear_choose_the_id() {
+    let api = MockLinear::start();
+    api.on("ResolveTeam", team("SRC", TEAM_ID))
+        .on("CreateProject", created());
+    Cli::for_api(&api)
+        .run(&["project", "create", "-n", "X", "-t", "SRC"])
+        .success();
+    assert!(api.variables("CreateProject")["input"].get("id").is_none());
+}
+
+#[test]
+fn create_does_not_link_a_project_linear_created_under_another_id() {
+    let initiative = "00000000-0000-4000-9000-000000002509";
+    let api = MockLinear::start();
+    api.on("ResolveTeam", team("SRC", TEAM_ID))
+        .on("CreateProject", created());
+    Cli::for_api(&api)
+        .run(&[
+            "project",
+            "create",
+            "-n",
+            "X",
+            "-t",
+            "SRC",
+            "--initiative",
+            initiative,
+        ])
+        .failure()
+        .stdout_has("✓ Created project Fixture project")
+        .stderr_has(&format!("Linear created the project as {ID}"))
+        .stderr_has("--add-initiative");
+    assert!(
+        !api.operations()
+            .contains(&"AddProjectToInitiative".to_owned())
     );
 }
 
@@ -1042,7 +1099,7 @@ fn create_reports_a_failed_initiative_link_after_creating() {
     let initiative = "00000000-0000-4000-9000-000000002509";
     let api = MockLinear::start();
     api.on("ResolveTeam", team("SRC", TEAM_ID))
-        .on("CreateProject", created())
+        .on_with("CreateProject", created_as_chosen)
         .on_error("AddProjectToInitiative", "Initiative is archived");
     Cli::for_api(&api)
         .run(&[
@@ -1066,7 +1123,7 @@ fn an_unavailable_initiative_link_exits_5_after_creating() {
     let initiative = "00000000-0000-4000-9000-000000002509";
     let api = MockLinear::start();
     api.on("ResolveTeam", team("SRC", TEAM_ID))
-        .on("CreateProject", created())
+        .on_with("CreateProject", created_as_chosen)
         .on_text("AddProjectToInitiative", 503, "text/plain", "maintenance");
     Cli::for_api(&api)
         .run(&[
@@ -1205,6 +1262,24 @@ fn comment_add_on_a_terminal_names_the_project_in_the_confirmation() {
     assert_eq!(api.operations(), ["GetProjectName", "AddComment"]);
 }
 
+/// A dry run of a comment typed in the editor asks for no confirmation and
+/// prints the comment's envelope.
+#[test]
+fn comment_add_dry_run_from_the_editor_asks_nothing() {
+    let api = MockLinear::start();
+    api.on(
+        "GetProjectName",
+        json!({ "project": { "id": ID, "name": "Mobile app" } }),
+    );
+    let run = Cli::for_api(&api)
+        .stub_bin("editor", "printf 'Hi' > \"$1\"")
+        .env("VISUAL", "editor")
+        .run_tty(&["project", "comment", "add", ID, "--dry-run"], &[]);
+    run.success().stdout_has("\"op\": \"comment.create\"");
+    assert!(!run.stdout.contains("Post this comment"), "{run}");
+    hooks::assert_no_writes(&api);
+}
+
 #[test]
 fn create_interactive_asks_for_the_lead_again_until_it_is_found() {
     let api = MockLinear::start();
@@ -1277,4 +1352,209 @@ fn view_tty_ends_with_the_project_url() {
         );
     let piped = cli.run(&["project", "view", ID]);
     assert!(!piped.success().stdout.contains("on Linear:"), "{piped}");
+}
+
+#[test]
+fn create_with_an_initiative_previews_the_project_and_its_link_under_one_id() {
+    let initiative = "00000000-0000-4000-9000-000000002509";
+    let api = MockLinear::start();
+    api.on("ResolveTeam", team("SRC", TEAM_ID));
+    let cli = Cli::for_api(&api);
+    let envelopes = hooks::dry_run(
+        &api,
+        &cli,
+        &[
+            "project",
+            "create",
+            "-n",
+            "X",
+            "-t",
+            "SRC",
+            "--initiative",
+            initiative,
+        ],
+    );
+    let [project, link] = envelopes.as_slice() else {
+        panic!("two writes: {envelopes:#?}")
+    };
+    let chosen = project["input"]["id"].clone();
+    assert!(chosen.is_string(), "{project:#}");
+    assert_eq!(
+        *project,
+        json!({ "v": 1, "op": "project.create", "workspace": null, "input": {
+            "id": chosen, "name": "X", "teamIds": [TEAM_ID]
+        } })
+    );
+    assert_eq!(
+        *link,
+        json!({ "v": 1, "op": "initiative-project.create", "workspace": null, "input": {
+            "initiativeId": initiative, "projectId": chosen
+        } })
+    );
+}
+
+#[test]
+fn update_and_delete_dry_runs_print_every_write_and_send_none() {
+    let kept = "00000000-0000-4000-9000-00000000000a";
+    let api = MockLinear::start();
+    api.on(
+        "GetInitiativeByIdForUpdate",
+        json!({ "initiatives": { "nodes": [{ "id": kept, "name": "Alpha" }] } }),
+    )
+    .on(
+        "GetProjectInitiativeLinksForUpdate",
+        json!({ "project": {
+            "id": ID, "name": "Mobile App", "url": "https://linear.app/acme/project/mobile",
+            "initiativeToProjects": page(json!([
+                { "id": "link-old", "initiative": { "id": "initiative-old", "name": "Old" } }
+            ]))
+        } }),
+    );
+    let cli = Cli::for_api(&api);
+    // The field update comes first, then each link change.
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "project",
+                "update",
+                ID,
+                "--name",
+                "Renamed",
+                "--initiative",
+                kept
+            ]
+        ),
+        [
+            json!({ "v": 1, "op": "project.update", "workspace": null, "id": ID,
+                    "input": { "name": "Renamed" } }),
+            json!({ "v": 1, "op": "initiative-project.delete", "workspace": null,
+                    "id": "link-old", "input": {} }),
+            json!({ "v": 1, "op": "initiative-project.create", "workspace": null,
+                    "input": { "initiativeId": kept, "projectId": ID } }),
+        ]
+    );
+    // No --yes: a dry run asks nothing.
+    api.on("GetProjectName", project_name());
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["project", "delete", ID]),
+        [
+            json!({ "v": 1, "op": "project.delete", "workspace": null, "id": ID,
+                 "input": {} })
+        ]
+    );
+}
+
+#[test]
+fn a_refused_link_stops_the_project_create_too() {
+    let initiative = "00000000-0000-4000-9000-000000002509";
+    let api = MockLinear::start();
+    api.on("ResolveTeam", team("SRC", TEAM_ID));
+    let cli = hooks::refusing(Cli::for_api(&api), &["initiative-project.create"]);
+    cli.run(&[
+        "project",
+        "create",
+        "-n",
+        "X",
+        "-t",
+        "SRC",
+        "--initiative",
+        initiative,
+    ])
+    .refused()
+    .stderr_has("gate: Not today");
+    hooks::assert_no_writes(&api);
+}
+
+#[test]
+fn a_refusing_check_stops_a_project_update() {
+    let api = MockLinear::start();
+    let cli = hooks::refusing(Cli::for_api(&api), &["project.update"]);
+    cli.run(&["project", "update", ID, "--name", "Renamed"])
+        .refused()
+        .stderr_has("gate: Not today");
+    assert!(api.requests().is_empty());
+}
+
+/// The link writes `project update` may propose follow its flags: adding an
+/// initiative creates links and never deletes one, so a hook only on
+/// deletes is not one `--skip-hook` can name.
+#[test]
+fn update_skip_hook_names_only_hooks_on_the_link_writes_the_flags_propose() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api).file(
+        "home/.config/linear/linear.toml",
+        "[hooks.unlink]\non = [\"initiative-project.delete\"]\ncheck = \"~/unlink/run\"\n\
+         [hooks.link]\non = [\"initiative-project.create\"]\ncheck = \"~/link/run\"\n",
+    );
+    let initiative = "00000000-0000-4000-9000-0000000000aa";
+    cli.run(&[
+        "project",
+        "update",
+        ID,
+        "--add-initiative",
+        initiative,
+        "--skip-hook",
+        "unlink",
+    ])
+    .usage_error()
+    .stderr_has("No hook unlink applies to initiative-project.create");
+    cli.run(&[
+        "project",
+        "update",
+        ID,
+        "--remove-initiative",
+        initiative,
+        "--skip-hook",
+        "link",
+    ])
+    .usage_error()
+    .stderr_has("No hook link applies to initiative-project.delete");
+    assert!(api.requests().is_empty());
+}
+
+/// A dry run that finds every initiative already linked proposes no write:
+/// stdout stays empty, and stderr says why.
+#[test]
+fn update_dry_run_with_links_already_in_place_explains_on_stderr() {
+    let linked = "00000000-0000-4000-9000-00000000000a";
+    let api = MockLinear::start();
+    api.on(
+        "GetInitiativeByIdForUpdate",
+        json!({ "initiatives": { "nodes": [{ "id": linked, "name": "Alpha" }] } }),
+    )
+    .on(
+        "GetProjectInitiativeLinksForUpdate",
+        json!({ "project": {
+            "id": ID, "name": "Mobile App", "url": "https://linear.app/acme/project/mobile",
+            "initiativeToProjects": page(json!([
+                { "id": "link-a", "initiative": { "id": linked, "name": "Alpha" } }
+            ]))
+        } }),
+    );
+    let run = Cli::for_api(&api).run(&[
+        "project",
+        "update",
+        ID,
+        "--add-initiative",
+        linked,
+        "--dry-run",
+    ]);
+    run.success()
+        .stderr_has("already has the initiatives given, so there is no write to preview");
+    assert_eq!(run.stdout, "");
+}
+
+/// An empty text file changes nothing, so it is refused rather than sent as
+/// an update with no fields.
+#[test]
+fn update_refuses_an_empty_content_file_before_any_request() {
+    let api = MockLinear::start();
+    Cli::for_api(&api)
+        .file("cwd/empty.md", "")
+        .run(&["project", "update", ID, "--content-file", "empty.md"])
+        .usage_error()
+        .stderr_has("--content-file empty.md is empty");
+    assert!(api.requests().is_empty());
 }

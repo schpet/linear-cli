@@ -21,6 +21,19 @@ pub fn done(verb: &str, entity: &str, label: &str, url: Option<&str>) -> String 
 /// ("No changes given") instead.
 pub const NO_CHANGES: &str = "No changes made.\n";
 
+/// Reports a command that has nothing to send, as `line` says. A real run
+/// prints `line` on stdout as its result. Under `--dry-run` stdout holds
+/// only the envelopes of the writes, none here, so it stays empty and the
+/// line goes to stderr, saying there is no write to preview.
+pub fn unchanged(ctx: &Ctx, dry_run: bool, line: &str) -> Result<()> {
+    if dry_run {
+        let reason = line.trim_end().trim_end_matches('.');
+        ctx.eprint(format!("{reason}, so there is no write to preview.\n"))
+    } else {
+        ctx.print(line)
+    }
+}
+
 /// Reports that the user declined a confirmation; the command then ends
 /// successfully without changing anything.
 pub fn canceled(ctx: &Ctx) -> Result<()> {

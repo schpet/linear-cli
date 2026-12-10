@@ -22,6 +22,11 @@ pub enum Kind {
     /// An issue's description from the `-i` wizard, which takes no
     /// `--description-file`.
     WizardDescription,
+    /// A project or initiative status update's body, sent again with
+    /// `--body-file`.
+    StatusUpdate,
+    /// A document's content, sent again with `--content-file`.
+    Document,
 }
 
 /// `error`, the failure of the write `text` was typed for, with a hint
@@ -32,6 +37,8 @@ pub fn rescue(error: Error, text: &str, kind: Kind) -> Error {
     let what = match kind {
         Kind::Comment => "comment",
         Kind::WizardDescription => "description",
+        Kind::StatusUpdate => "status update",
+        Kind::Document => "document text",
     };
     let saved = match crate::platform::editor::save_draft(text) {
         Ok(path) => {
@@ -42,6 +49,12 @@ pub fn rescue(error: Error, text: &str, kind: Kind) -> Error {
                 ),
                 Kind::WizardDescription => format!(
                     "Your description is saved in {path}; to try again without retyping it, run `linear issue create` without -i, passing --title, --team and any other fields as flags with `--description-file {path}`."
+                ),
+                Kind::StatusUpdate => format!(
+                    "Your status update is saved in {path}; to try again without retyping it, pass `--body-file {path}`."
+                ),
+                Kind::Document => format!(
+                    "Your document text is saved in {path}; to try again without retyping it, pass `--content-file {path}`."
                 ),
             }
         }

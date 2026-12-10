@@ -1,13 +1,16 @@
 //! `issue comment update`: body from a flag, a file or the editor, then one mutation.
-use crate::cli::values::TextSource;
 use crate::client::LinearClient;
 use crate::{
     cli::issue::IssueCommentUpdate,
-    commands::{comment_add, outcome},
+    commands::{
+        comment_add,
+        draft::{self, Source},
+        outcome,
+    },
     ctx::Ctx,
     error::{Error, Result, ResultExt},
     graphql::operations::comment::*,
-    refs::{reject_comment_url, reject_linear_url},
+    hook::{Op, Prepared},
 };
 
 pub fn run(ctx: &Ctx, args: &IssueCommentUpdate) -> Result<()> {
@@ -15,38 +18,48 @@ pub fn run(ctx: &Ctx, args: &IssueCommentUpdate) -> Result<()> {
 }
 
 fn update(ctx: &Ctx, args: &IssueCommentUpdate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::CommentUpdate], &[])?;
     let id = &args.comment_id;
-    let body = prepare_body(id, args.body.as_deref(), args.body_file.as_ref())?;
+    let body = comment_add::resolve_body(args.body.as_deref(), args.body_file.as_ref())?;
     if body.is_none() {
         comment_add::require_editor(ctx)?;
     }
     let client = ctx.client()?;
-    let body = match body {
-        Some(body) => body,
+    let (body, source) = match body {
+        Some(body) => (body, Source::Given),
         None => {
             let existing = ctx.spin(true, existing_body(client, id))?;
             match comment_add::write_in_editor(
                 ctx,
                 &existing,
                 args.confirm.yes,
+                args.hook.dry_run,
                 "Save the edited comment?",
             )? {
-                Some(body) => body,
+                Some(body) => (body, Source::Typed),
                 None => return Ok(()),
             }
         }
     };
-    ctx.print(ctx.spin(true, submit(client, id, body))?)
-}
-/// URL guards and local body/file work happen before the client is built.
-pub fn prepare_body(
-    id: &str,
-    body: Option<&str>,
-    file: Option<&TextSource>,
-) -> Result<Option<String>, Error> {
-    reject_comment_url(id)?;
-    reject_linear_url(id, "a comment UUID")?;
-    comment_add::resolve_body(body, file)
+    let typed = match source {
+        Source::Typed => Some(body.clone()),
+        Source::Given => None,
+    };
+    let variables = UpdateCommentVariables {
+        id: id.clone(),
+        input: CommentUpdateInput { body },
+    };
+    let prepared =
+        crate::hook::prepare::<UpdateComment>(ctx, &args.hook, variables).map_err(|error| {
+            match &typed {
+                Some(body) => draft::rescue(error, body, draft::Kind::Comment),
+                None => error,
+            }
+        })?;
+    let Some(write) = prepared else {
+        return Ok(());
+    };
+    ctx.print(ctx.spin(true, submit(client, write))?)
 }
 pub async fn existing_body(client: &LinearClient, id: &str) -> Result<String, Error> {
     let result: GetComment = client
@@ -58,13 +71,13 @@ pub async fn existing_body(client: &LinearClient, id: &str) -> Result<String, Er
         .ok_or_else(|| Error::not_found("Comment", id))?;
     Ok(comment.body.unwrap_or_default())
 }
-pub async fn submit(client: &LinearClient, id: &str, body: String) -> Result<Vec<u8>, Error> {
-    let result: Result<UpdateComment, _> = client
-        .mutate(UpdateCommentVariables {
-            id: id.to_owned(),
-            input: CommentUpdateInput { body },
-        })
-        .await;
+pub async fn submit(
+    client: &LinearClient,
+    write: Prepared<UpdateComment>,
+) -> Result<Vec<u8>, Error> {
+    let id = write.variables().id.clone();
+    let id = id.as_str();
+    let result: Result<UpdateComment, _> = client.mutate(write).await;
     let result = match result {
         Ok(result) => result,
         Err(failure) => {

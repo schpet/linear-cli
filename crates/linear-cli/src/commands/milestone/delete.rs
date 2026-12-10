@@ -7,15 +7,15 @@ use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::milestone::{
     DeleteProjectMilestone, DeleteProjectMilestoneVariables, GetMilestoneName,
 };
-use crate::refs::reject_linear_url;
+use crate::hook::Op;
 
 pub fn run(ctx: &Ctx, args: &MilestoneDelete) -> Result<()> {
     delete(ctx, args).context("Failed to delete milestone")
 }
 
 fn delete(ctx: &Ctx, args: &MilestoneDelete) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::MilestoneDelete], &[])?;
     let id = &args.id;
-    reject_linear_url(id, "a milestone UUID")?;
     let client = ctx.client()?;
     let variables = DeleteProjectMilestoneVariables { id: id.clone() };
     let data: GetMilestoneName = ctx
@@ -28,10 +28,14 @@ fn delete(ctx: &Ctx, args: &MilestoneDelete) -> Result<()> {
         "Delete milestone \"{}\" of project \"{}\"?",
         milestone.name, milestone.project.name
     );
-    if !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
         return Ok(());
     }
-    let result: DeleteProjectMilestone = ctx.spin(true, client.mutate(variables))?;
+    let Some(write) = crate::hook::prepare::<DeleteProjectMilestone>(ctx, &args.hook, variables)?
+    else {
+        return Ok(());
+    };
+    let result: DeleteProjectMilestone = ctx.spin(true, client.mutate(write))?;
     if !result.project_milestone_delete.success {
         return Err(Error::new("Linear did not delete the milestone"));
     }

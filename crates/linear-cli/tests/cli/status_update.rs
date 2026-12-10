@@ -1,7 +1,7 @@
 //! The `initiative-update` and `project-update` command groups (timeline status posts).
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear, Run, assert_json};
+use crate::support::{Cli, MockLinear, Run, assert_json, hooks};
 
 const INITIATIVE_ID: &str = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const PROJECT_ID: &str = "85d3dad6-136e-49ff-9593-33dc4b22b5ee";
@@ -972,4 +972,177 @@ fn update_on_a_terminal_sends_nothing_when_unchanged_or_declined() {
         api.operations(),
         ["GetInitiativeUpdateBody", "GetInitiativeUpdateBody"]
     );
+}
+
+#[test]
+fn create_and_update_dry_runs_print_the_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "project-update",
+                "create",
+                PROJECT_ID,
+                "--body",
+                "Shipped",
+                "--health",
+                "offTrack",
+            ]
+        ),
+        [
+            json!({ "v": 1, "op": "project-update.create", "workspace": null, "input": {
+            "projectId": PROJECT_ID, "body": "Shipped", "health": "offTrack"
+        } })
+        ]
+    );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "initiative-update",
+                "create",
+                INITIATIVE_ID,
+                "--body",
+                "Shipped"
+            ]
+        ),
+        [
+            json!({ "v": 1, "op": "initiative-update.create", "workspace": null, "input": {
+            "initiativeId": INITIATIVE_ID, "body": "Shipped"
+        } })
+        ]
+    );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["project-update", "update", UPDATE_ID, "--body", "Shipped"]
+        ),
+        [
+            json!({ "v": 1, "op": "project-update.update", "workspace": null, "id": UPDATE_ID,
+                 "input": { "body": "Shipped" } })
+        ]
+    );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "initiative-update",
+                "update",
+                UPDATE_ID,
+                "--health",
+                "atRisk"
+            ]
+        ),
+        [
+            json!({ "v": 1, "op": "initiative-update.update", "workspace": null, "id": UPDATE_ID,
+                 "input": { "health": "atRisk" } })
+        ]
+    );
+}
+
+#[test]
+fn a_refusing_check_stops_a_status_update() {
+    let api = MockLinear::start();
+    let cli = hooks::refusing(
+        Cli::for_api(&api),
+        &["project-update.create", "initiative-update.update"],
+    );
+    cli.run(&["project-update", "create", PROJECT_ID, "--body", "Shipped"])
+        .refused()
+        .stderr_has("gate: Not today");
+    cli.run(&[
+        "initiative-update",
+        "update",
+        UPDATE_ID,
+        "--health",
+        "atRisk",
+    ])
+    .refused()
+    .stderr_has("gate: Not today");
+    assert!(api.requests().is_empty());
+}
+
+/// `cli` writing its temporary files to an empty `tmp`, and that directory.
+pub fn sandbox_tmp(cli: Cli) -> (Cli, std::path::PathBuf) {
+    let cli = cli.file("tmp/.keep", "");
+    let tmp = cli.path("tmp");
+    std::fs::remove_file(tmp.join(".keep")).expect("empty the temporary directory");
+    let cli = cli.env("TMPDIR", &tmp.display().to_string());
+    (cli, tmp)
+}
+
+/// The one draft saved in `tmp`, and its text.
+pub fn only_draft(tmp: &std::path::Path) -> (String, String) {
+    let drafts: Vec<_> = std::fs::read_dir(tmp)
+        .expect("temporary directory")
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    let [draft] = drafts.as_slice() else {
+        panic!("one draft: {drafts:?}")
+    };
+    (
+        draft.display().to_string(),
+        std::fs::read_to_string(draft).expect("draft"),
+    )
+}
+
+/// An update typed in the editor, new or edited, survives a refusal, saved
+/// where the error says; one given as a flag is not saved.
+#[test]
+fn a_typed_status_update_is_saved_when_a_hook_refuses_it() {
+    let api = MockLinear::start();
+    let (cli, tmp) = sandbox_tmp(hooks::refusing(
+        editor_cli(&api, EDITOR),
+        &["project-update.create"],
+    ));
+    let run = cli.run_tty(
+        &[
+            "project-update",
+            "create",
+            PROJECT_ID,
+            "--health",
+            "on-track",
+            "--yes",
+        ],
+        &[],
+    );
+    run.refused().stdout_has("Not today");
+    let (path, text) = only_draft(&tmp);
+    assert_eq!(text, "Shipped the beta");
+    run.stdout_has(&format!(
+        "Your status update is saved in {path}; to try again without retyping it, pass `--body-file {path}`."
+    ));
+    hooks::assert_no_writes(&api);
+
+    let api = MockLinear::start();
+    api.on(
+        "GetInitiativeUpdateBody",
+        json!({ "initiativeUpdate": { "body": "Shipped" } }),
+    );
+    let (cli, tmp) = sandbox_tmp(hooks::refusing(
+        editor_cli(&api, APPEND),
+        &["initiative-update.update"],
+    ));
+    let run = cli.run_tty(
+        &["initiative-update", "update", UPDATE_ID],
+        &[("Save the edited update? (y/N)", "y\r")],
+    );
+    run.refused().stdout_has("Your status update is saved in");
+    assert_eq!(only_draft(&tmp).1, "Shipped\n  - and docs");
+    hooks::assert_no_writes(&api);
+
+    let api = MockLinear::start();
+    let (cli, tmp) = sandbox_tmp(hooks::refusing(
+        Cli::for_api(&api),
+        &["project-update.create"],
+    ));
+    cli.run(&["project-update", "create", PROJECT_ID, "--body", "Shipped"])
+        .refused();
+    assert_eq!(std::fs::read_dir(&tmp).expect("tmp").count(), 0);
 }

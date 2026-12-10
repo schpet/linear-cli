@@ -8,36 +8,40 @@ use crate::graphql::operations::milestone::{
     UpdatedMilestone,
 };
 use crate::graphql::scalars::TimelessDate;
-use crate::refs::{self, project::ProjectReference, reject_linear_url};
+use crate::hook::Op;
+use crate::refs::{self, project::ProjectReference};
 
 pub fn run(ctx: &Ctx, args: &MilestoneUpdate) -> Result<()> {
     update(ctx, args).context("Failed to update milestone")
 }
 
 fn update(ctx: &Ctx, args: &MilestoneUpdate) -> Result<()> {
-    reject_linear_url(&args.id, "a milestone UUID")?;
+    crate::hook::preflight(ctx, &args.hook, &[Op::MilestoneUpdate], &[])?;
     let project = match args.project.as_deref() {
         Some(project) => Some(ProjectReference::parse(project, &ctx.scope()?)?),
         None => None,
     };
     let client = ctx.client()?;
+    let project_id = match &project {
+        Some(reference) => Some(ctx.spin(true, refs::project::resolve(client, reference))?),
+        None => None,
+    };
+    let variables = UpdateProjectMilestoneVariables {
+        id: args.id.clone(),
+        input: ProjectMilestoneUpdateInput {
+            name: args.name.clone(),
+            description: args.description.clone(),
+            target_date: args.target_date.map(TimelessDate::from),
+            sort_order: args.sort_order.clone(),
+            project_id,
+        },
+    };
+    let Some(write) = crate::hook::prepare::<UpdateProjectMilestone>(ctx, &args.hook, variables)?
+    else {
+        return Ok(());
+    };
     let milestone = ctx.spin(true, async {
-        let project_id = match &project {
-            Some(reference) => Some(refs::project::resolve(client, reference).await?),
-            None => None,
-        };
-        let result: UpdateProjectMilestone = client
-            .mutate(UpdateProjectMilestoneVariables {
-                id: args.id.clone(),
-                input: ProjectMilestoneUpdateInput {
-                    name: args.name.clone(),
-                    description: args.description.clone(),
-                    target_date: args.target_date.map(TimelessDate::from),
-                    sort_order: args.sort_order.clone(),
-                    project_id,
-                },
-            })
-            .await?;
+        let result: UpdateProjectMilestone = client.mutate(write).await?;
         let payload = result.project_milestone_update;
         if !payload.success {
             return Err(Error::new("Linear did not update the milestone"));

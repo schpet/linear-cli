@@ -9,6 +9,7 @@ use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::team::{
     CreateTeam, CreateTeamVariables, CreatedTeam, TeamCreateInput,
 };
+use crate::hook::{Op, Prepared};
 use crate::platform::prompt::{Choice, Prompter, Text};
 
 pub fn run(ctx: &Ctx, args: &TeamCreate) -> Result<()> {
@@ -16,6 +17,7 @@ pub fn run(ctx: &Ctx, args: &TeamCreate) -> Result<()> {
 }
 
 fn create(ctx: &Ctx, args: &TeamCreate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::TeamCreate], &[])?;
     let optional = ctx.optional_prompts(args.interactive)?;
     let typed = args.name.is_none() || optional;
     let input = if typed {
@@ -24,7 +26,7 @@ fn create(ctx: &Ctx, args: &TeamCreate) -> Result<()> {
         }
         let input = ask(&ctx.prompter()?, args, optional)?;
         let question = format!("Create team \"{}\"?", input.name);
-        if !confirm::proceed(ctx, args.confirm.yes, &question)? {
+        if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
             return Ok(());
         }
         input
@@ -37,7 +39,11 @@ fn create(ctx: &Ctx, args: &TeamCreate) -> Result<()> {
         }
     };
     let client = ctx.client()?;
-    let team = ctx.spin(true, submit(client, input))?;
+    let variables = CreateTeamVariables { input };
+    let Some(write) = crate::hook::prepare::<CreateTeam>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let team = ctx.spin(true, submit(client, write))?;
     ctx.print(outcome::done(
         "Created",
         "team",
@@ -83,9 +89,9 @@ fn ask(prompter: &Prompter<'_>, args: &TeamCreate, optional: bool) -> Result<Tea
 
 /// Sends the mutation once. A failure after the request may have reached
 /// Linear says the team may already exist; nothing is retried.
-async fn submit(client: &LinearClient, input: TeamCreateInput) -> Result<CreatedTeam> {
+async fn submit(client: &LinearClient, write: Prepared<CreateTeam>) -> Result<CreatedTeam> {
     let result: CreateTeam = client
-        .mutate(CreateTeamVariables { input })
+        .mutate(write)
         .await
         .map_err(|failure| failure.into_create_error("team"))?;
     let payload = result.team_create;

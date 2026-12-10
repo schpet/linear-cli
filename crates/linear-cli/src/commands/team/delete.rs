@@ -6,11 +6,14 @@ use crate::commands::confirm;
 use crate::commands::outcome;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
+use crate::graphql::edit::Edit;
 use crate::graphql::operations::common::IdVariables;
+use crate::graphql::operations::issue::{IssueUpdateInput, UpdateIssueVariables};
 use crate::graphql::operations::team::{
-    DeleteTeam, GetTeamIssuesForMove, MoveIssue, MoveIssueToTeam, MovePageVariables, MoveVariables,
+    DeleteTeam, GetTeamIssuesForMove, MoveIssue, MoveIssueToTeam, MovePageVariables,
 };
 use crate::graphql::pagination::{self, Page};
+use crate::hook::{Batch, Op, Prepared};
 use crate::platform::prompt::Choice;
 use crate::refs::{self, team::ResolvedTeam, team::TeamReference};
 
@@ -19,7 +22,9 @@ pub fn run(ctx: &Ctx, args: &TeamDelete) -> Result<()> {
 }
 
 fn delete(ctx: &Ctx, args: &TeamDelete) -> Result<()> {
-    if !args.confirm.yes {
+    // A team with no issues moves none.
+    crate::hook::preflight(ctx, &args.hook, &[Op::TeamDelete], &[Op::IssueUpdate])?;
+    if !args.confirm.yes && !args.hook.dry_run {
         ctx.require_tty("for confirmation", "--yes")?;
     }
     let scope = ctx.scope()?;
@@ -57,18 +62,40 @@ fn delete(ctx: &Ctx, args: &TeamDelete) -> Result<()> {
         ),
         None => format!("Delete team \"{}: {}\"?", team.key, team.name),
     };
-    if !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
         return Ok(());
     }
+    // Every move, then the delete, passes its hooks before any is sent.
+    let mut batch = Batch::new(ctx, &args.hook)?;
+    let mut moves = Vec::new();
     if let Some(target) = &target {
-        move_issues(ctx, client, &team, target, &issues)?;
+        for issue in &issues {
+            // Issue writes name the issue by identifier, as `issue update`
+            // does: the envelope's `id` is `ENG-123`, never the UUID.
+            let variables = UpdateIssueVariables {
+                id: issue.identifier.clone(),
+                input: IssueUpdateInput {
+                    team_id: Edit::Set(target.id.clone()),
+                    ..Default::default()
+                },
+            };
+            moves.push((issue, batch.add::<MoveIssueToTeam>(variables)?));
+        }
     }
-    let result: DeleteTeam = ctx.spin(
-        true,
-        client.mutate(IdVariables {
-            id: team.id.clone(),
-        }),
-    )?;
+    let delete = batch.add::<DeleteTeam>(IdVariables {
+        id: team.id.clone(),
+    })?;
+    let Some(approval) = batch.finish()? else {
+        return Ok(());
+    };
+    let moves: Vec<_> = moves
+        .into_iter()
+        .map(|(issue, pending)| (issue, pending.approve(&approval)))
+        .collect();
+    if let Some(target) = &target {
+        move_issues(ctx, client, &team, target, moves)?;
+    }
+    let result: DeleteTeam = ctx.spin(true, client.mutate(delete.approve(&approval)))?;
     if !result.team_delete.success {
         return Err(Error::new("Linear did not delete the team"));
     }
@@ -133,26 +160,22 @@ fn choose_target(
     ctx.prompter()?.select("Move issues to team:", choices)
 }
 
-/// Moves every issue to `target`. Any failure stops the delete, after
+/// Sends the approved move of every issue to `target`. Any failure stops the delete, after
 /// reporting which issues did not move.
 fn move_issues(
     ctx: &Ctx,
     client: &LinearClient,
     team: &ResolvedTeam,
     target: &ResolvedTeam,
-    issues: &[MoveIssue],
+    moves: Vec<(&MoveIssue, Prepared<MoveIssueToTeam>)>,
 ) -> Result<()> {
     ctx.eprint(format!(
         "Moving {} issue(s) to {}...\n",
-        issues.len(),
+        moves.len(),
         target.key
     ))?;
-    let results = bulk::run(ctx, issues.iter().collect(), |issue| async move {
-        let variables = MoveVariables {
-            id: issue.id.inner().to_owned(),
-            team_id: target.id.clone(),
-        };
-        let outcome = match client.mutate::<MoveIssueToTeam, _>(variables).await {
+    let results = bulk::run(ctx, moves, |(issue, write)| async move {
+        let outcome = match client.mutate(write).await {
             Ok(result) if result.issue_update.success => BulkOutcome::Succeeded,
             Ok(_) => BulkOutcome::failed(&Error::new("Linear did not move the issue")),
             Err(error) => BulkOutcome::failed(&Error::from(error)),

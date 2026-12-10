@@ -1,14 +1,18 @@
-//! Running a write's hooks: rewrites by ID, then checks by ID against the
-//! final input, then `--dry-run` or the [`Prepared`] write.
+//! Running a command's hooks: for each write it proposes, rewrites by ID,
+//! then checks by ID against the final input; once every write passed,
+//! `--dry-run` or the [`Prepared`] writes.
 use std::time::Duration;
 
-use super::protocol::{Covered, Envelope, Rewrite};
+use super::protocol::{AttachmentProposal, Covered, Envelope, FileUploadInput, Rewrite, Write};
 use super::trust::{self, Status};
 use super::{Hook, Op, Phase, Prepared};
 use crate::cli::HookArgs;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
-use crate::graphql::operations::comment::AddCommentVariables;
+use crate::graphql::operations::comment::AddComment;
+use crate::graphql::operations::upload::{
+    AttachmentCreate, AttachmentCreateInput, AttachmentCreateVariables,
+};
 use crate::platform::process::{self, ExchangeError};
 
 /// How long one hook may run before it is killed.
@@ -17,25 +21,46 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most a hook may print to stdout or to stderr.
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 
-const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A rewrite may instead print the text it replaces: {\"body\": \"…\"} for a comment, {\"description\": \"…\"} for a new issue. See `docs/hooks.md`.";
+const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A rewrite may instead print the Markdown it replaces, such as {\"body\": \"…\"} for a comment; `linear hook schema` names it for each operation. See `docs/hooks.md`.";
 
-/// Fails on a hook definition that stops writes of `op` and is not
-/// skipped, on a `--skip-hook` that names no hook on `op` or names one
-/// twice, and on an applicable hook that is not trusted yet. Commands call
-/// it before any lookup, editor or prompt, so nothing typed is lost to it.
-pub fn preflight(ctx: &Ctx, args: &HookArgs, op: Op) -> Result<()> {
+/// Before any lookup, editor or prompt, so nothing typed is lost to it:
+/// fails on a `--skip-hook` that names no hook on any operation the command
+/// may send, or names one twice; and, for the operations it will certainly
+/// send, on a hook definition that stops them and is not skipped, and on an
+/// applicable hook that is not trusted yet. An operation the command may
+/// find it has no need to send, such as the state change of `issue start`
+/// on a started issue, is in `conditional`: its hooks are checked once the
+/// write is proposed, by [`Batch::add`].
+pub fn preflight(ctx: &Ctx, args: &HookArgs, certain: &[Op], conditional: &[Op]) -> Result<()> {
     let config = ctx.hook_config();
     // A problem that names no hook cannot be skipped, and hides which
     // hooks there are.
-    if let Some(problem) = config.problems_on(op).find(|problem| problem.id.is_none()) {
-        return Err(problem.error());
+    for &op in certain {
+        if let Some(problem) = config.problems_on(op).find(|problem| problem.id.is_none()) {
+            return Err(problem.error());
+        }
     }
-    check_skips(ctx, args, op)?;
+    let possible = certain
+        .iter()
+        .chain(conditional)
+        .copied()
+        .collect::<Vec<_>>();
+    check_skips(ctx, args, &possible)?;
+    for &op in certain {
+        ready(ctx, args, op)?;
+    }
+    Ok(())
+}
+
+/// Fails on a definition that stops writes of `op` and is not skipped, and
+/// on an applicable hook that is not trusted yet.
+fn ready(ctx: &Ctx, args: &HookArgs, op: Op) -> Result<()> {
+    let config = ctx.hook_config();
     if let Some(problem) = config.problems_on(op).find(|problem| {
         problem
             .id
             .as_ref()
-            .is_some_and(|id| !args.skip_hook.contains(id))
+            .is_none_or(|id| !args.skip_hook.contains(id))
     }) {
         return Err(problem.error());
     }
@@ -48,41 +73,45 @@ pub fn preflight(ctx: &Ctx, args: &HookArgs, op: Op) -> Result<()> {
     Ok(())
 }
 
-/// Fails on a `--skip-hook` that names no hook on `op`, or names one twice.
-/// A command whose write may turn out to change nothing checks this first,
-/// and the rest of [`preflight`] only once it has a write to propose.
-pub fn check_skips(ctx: &Ctx, args: &HookArgs, op: Op) -> Result<()> {
+/// Fails on a `--skip-hook` that names no hook on any of `ops`, or names one
+/// twice.
+fn check_skips(ctx: &Ctx, args: &HookArgs, ops: &[Op]) -> Result<()> {
     let config = ctx.hook_config();
     let mut applicable = ctx
         .hooks()
         .iter()
-        .filter(|hook| hook.on.contains(&op))
+        .filter(|hook| ops.iter().any(|op| hook.on.contains(op)))
         .map(|hook| hook.id.as_str())
-        .chain(
+        .chain(ops.iter().flat_map(|&op| {
             config
                 .problems_on(op)
-                .filter_map(|problem| problem.id.as_deref()),
-        )
+                .filter_map(|problem| problem.id.as_deref())
+        }))
         .collect::<Vec<_>>();
     applicable.sort_unstable();
     applicable.dedup();
+    let named = ops
+        .iter()
+        .map(|op| op.name())
+        .collect::<Vec<_>>()
+        .join(" or ");
     for (index, id) in args.skip_hook.iter().enumerate() {
         if args.skip_hook.iter().take(index).any(|other| other == id) {
             return Err(Error::invalid(format!("--skip-hook {id} is given twice")));
         }
         if !applicable.contains(&id.as_str()) {
             let hint = if applicable.is_empty() {
-                format!("No hook applies to {op}; remove --skip-hook.")
+                format!("No hook applies to {named}; remove --skip-hook.")
             } else {
                 // IDs of broken hooks come straight from the config file.
                 let ids = applicable
                     .iter()
                     .map(|id| super::config::key(id))
                     .collect::<Vec<_>>();
-                format!("Hooks on {op}: {}.", ids.join(", "))
+                format!("Hooks on {named}: {}.", ids.join(", "))
             };
             return Err(Error::invalid(format!(
-                "No hook {} applies to {op}",
+                "No hook {} applies to {named}",
                 super::config::key(id)
             ))
             .with_hint(hint));
@@ -111,79 +140,199 @@ fn needs_trust(id: &str) -> Error {
     ))
 }
 
-/// Runs the rewrites and then the checks on a write. `None` when
-/// `--dry-run` printed the write instead. A comment's attached files are
-/// uploaded and linked only once it passes.
-pub fn prepare<V: Covered>(
+/// Runs the hooks of one write and, unless `--dry-run` printed it instead,
+/// returns it ready to send.
+pub fn prepare<M: Covered>(
     ctx: &Ctx,
     args: &HookArgs,
-    mut variables: V,
-) -> Result<Option<Prepared<V>>> {
-    for id in &args.skip_hook {
-        ctx.eprint(format!("Skipping hook {id}\n"))?;
+    variables: M::Variables,
+) -> Result<Option<Prepared<M>>> {
+    let mut batch = Batch::new(ctx, args)?;
+    let pending = batch.add::<M>(variables)?;
+    Ok(batch.finish()?.map(|approval| pending.approve(&approval)))
+}
+
+/// The writes a command proposes, each through its hooks as it is added.
+/// None can be sent until [`Batch::finish`] approves them all, so a refusal
+/// of the last write leaves the first unsent, and `--dry-run` sends none.
+pub struct Batch<'a> {
+    ctx: &'a Ctx,
+    args: &'a HookArgs,
+    /// Looked up on the first write that runs a hook or is printed.
+    workspace: Option<Option<String>>,
+    /// Each write as `--dry-run` prints it, in the order they were added.
+    previews: Vec<String>,
+}
+
+/// A write that passed its hooks, waiting for the rest of its command's.
+pub struct Pending<M: Covered>(M::Variables);
+
+/// Proof that every write of a command passed its hooks and is to be sent:
+/// only [`Batch::finish`] makes one, and not under `--dry-run`.
+pub struct Approval(());
+
+impl<M: Covered> Pending<M> {
+    pub fn approve(self, _: &Approval) -> Prepared<M> {
+        Prepared(self.0)
     }
-    let applicable = applicable_hooks(ctx, args, V::OP).collect::<Vec<_>>();
-    if applicable.is_empty() && !args.dry_run {
-        return Ok(Some(Prepared(variables)));
+
+    pub fn variables(&self) -> &M::Variables {
+        &self.0
     }
-    let store = ctx.hook_store();
-    let workspace = ctx.credential()?.workspace().map(str::to_owned);
-    let workspace = workspace.as_deref();
-    for hook in applicable
-        .iter()
-        .filter(|hook| hook.phase == Phase::Rewrite)
-    {
-        // Built again for each rewrite, from the input the last one printed.
-        let input = Envelope::new(variables.write(workspace));
-        match exchange(ctx, hook, store.as_ref(), &input)? {
-            Outcome::Declined => {}
-            Outcome::Accept(stdout) if stdout.is_empty() => {}
-            Outcome::Accept(stdout) => variables = rewrite(&hook.id, &variables, &stdout)?,
-            Outcome::Refuse(stderr) => return Err(refusal(&[(&hook.id, stderr)])),
+}
+
+impl<'a> Batch<'a> {
+    pub fn new(ctx: &'a Ctx, args: &'a HookArgs) -> Result<Self> {
+        for id in &args.skip_hook {
+            ctx.eprint(format!("Skipping hook {id}\n"))?;
         }
+        Ok(Self {
+            ctx,
+            args,
+            workspace: None,
+            previews: Vec::new(),
+        })
     }
-    let input = Envelope::new(variables.write(workspace));
-    // Every check runs, so all their feedback comes back at once.
-    let mut refusals = Vec::new();
-    let mut failures = Vec::new();
-    for hook in applicable.iter().filter(|hook| hook.phase == Phase::Check) {
-        match exchange(ctx, hook, store.as_ref(), &input) {
-            Ok(Outcome::Declined) => {}
-            Ok(Outcome::Accept(stdout)) if stdout.is_empty() => {}
-            Ok(Outcome::Accept(_)) => failures.push(
-                Error::new(format!("Hook {} is a check but printed to stdout", hook.id))
-                    .with_hint(PROTOCOL_HINT),
-            ),
-            Ok(Outcome::Refuse(stderr)) => refusals.push((hook.id.as_str(), stderr)),
-            Err(error) => failures.push(error),
+
+    /// Runs the hooks of a write: its rewrites, then its checks against
+    /// the final input.
+    pub fn add<M: Covered>(&mut self, variables: M::Variables) -> Result<Pending<M>> {
+        self.run::<M>(variables, M::write).map(Pending)
+    }
+
+    /// Runs the hooks of an attachment whose URL is the asset URL Linear
+    /// gives `upload`, a file uploaded once the command's writes all pass.
+    /// Its URL is set by [`Prepared::with_url`].
+    pub fn add_uploaded_attachment(
+        &mut self,
+        issue_id: String,
+        title: String,
+        comment_body: Option<String>,
+        upload: FileUploadInput,
+    ) -> Result<Pending<AttachmentCreate>> {
+        let variables = AttachmentCreateVariables {
+            input: AttachmentCreateInput {
+                issue_id,
+                title,
+                url: String::new(),
+                comment_body,
+            },
+        };
+        self.run::<AttachmentCreate>(variables, move |variables, workspace| {
+            let input = &variables.input;
+            Write::AttachmentCreate {
+                workspace,
+                input: AttachmentProposal {
+                    issue_id: input.issue_id.clone(),
+                    title: input.title.clone(),
+                    url: None,
+                    url_from_upload: Some(upload.clone()),
+                    comment_body: input.comment_body.clone(),
+                },
+            }
+        })
+        .map(Pending)
+    }
+
+    fn run<M: Covered>(
+        &mut self,
+        mut variables: M::Variables,
+        project: impl Fn(&M::Variables, Option<String>) -> Write,
+    ) -> Result<M::Variables> {
+        let (ctx, args) = (self.ctx, self.args);
+        ready(ctx, args, M::OP)?;
+        let applicable = applicable_hooks(ctx, args, M::OP).collect::<Vec<_>>();
+        if applicable.is_empty() && !args.dry_run {
+            return Ok(variables);
         }
-    }
-    if let Some(first) = failures.first() {
-        // A failure outranks refusals, whose reasons still come with it.
-        let mut message = failures
+        let workspace = match &self.workspace {
+            Some(workspace) => workspace.clone(),
+            None => {
+                let workspace = ctx.credential()?.workspace().map(str::to_owned);
+                self.workspace = Some(workspace.clone());
+                workspace
+            }
+        };
+        let envelope = |variables: &M::Variables| {
+            let write = project(variables, workspace.clone());
+            assert_eq!(
+                write.op(),
+                M::OP,
+                "a write is projected as its own operation"
+            );
+            Envelope::new(write)
+        };
+        let store = ctx.hook_store();
+        for hook in applicable
             .iter()
-            .map(Error::message)
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !refusals.is_empty() {
-            message.push('\n');
-            message.push_str(refusal(&refusals).message());
+            .filter(|hook| hook.phase == Phase::Rewrite)
+        {
+            // Built again for each rewrite, from the input the last one printed.
+            let input = envelope(&variables);
+            match exchange(ctx, hook, store.as_ref(), &input)? {
+                Outcome::Declined => {}
+                Outcome::Accept(stdout) if stdout.is_empty() => {}
+                Outcome::Accept(stdout) => {
+                    variables = rewrite::<M>(&hook.id, &variables, &stdout)?;
+                }
+                Outcome::Refuse(stderr) => return Err(refusal(&[(&hook.id, stderr)])),
+            }
         }
-        let error = Error::new(message);
-        return Err(match first.hint() {
-            Some(hint) => error.with_hint(hint),
-            None => error,
-        });
+        let input = envelope(&variables);
+        // Every check runs, so all their feedback comes back at once.
+        let mut refusals = Vec::new();
+        let mut failures = Vec::new();
+        for hook in applicable.iter().filter(|hook| hook.phase == Phase::Check) {
+            match exchange(ctx, hook, store.as_ref(), &input) {
+                Ok(Outcome::Declined) => {}
+                Ok(Outcome::Accept(stdout)) if stdout.is_empty() => {}
+                Ok(Outcome::Accept(_)) => failures.push(
+                    Error::new(format!("Hook {} is a check but printed to stdout", hook.id))
+                        .with_hint(PROTOCOL_HINT),
+                ),
+                Ok(Outcome::Refuse(stderr)) => refusals.push((hook.id.as_str(), stderr)),
+                Err(error) => failures.push(error),
+            }
+        }
+        if let Some(first) = failures.first() {
+            // A failure outranks refusals, whose reasons still come with it.
+            let mut message = failures
+                .iter()
+                .map(Error::message)
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !refusals.is_empty() {
+                message.push('\n');
+                message.push_str(refusal(&refusals).message());
+            }
+            let error = Error::new(message);
+            return Err(match first.hint() {
+                Some(hint) => error.with_hint(hint),
+                None => error,
+            });
+        }
+        if !refusals.is_empty() {
+            return Err(refusal(&refusals));
+        }
+        if args.dry_run {
+            self.previews
+                .push(serde_json::to_string_pretty(&input).expect("the envelope encodes"));
+        }
+        Ok(variables)
     }
-    if !refusals.is_empty() {
-        return Err(refusal(&refusals));
+
+    /// Approves every write added, once they all passed; under `--dry-run`
+    /// prints them instead, one JSON object each in the order they were
+    /// added, and approves none.
+    pub fn finish(self) -> Result<Option<Approval>> {
+        if !self.args.dry_run {
+            return Ok(Some(Approval(())));
+        }
+        for preview in &self.previews {
+            self.ctx.print(format!("{preview}\n"))?;
+        }
+        Ok(None)
     }
-    if args.dry_run {
-        let pretty = serde_json::to_string_pretty(&input).expect("the envelope encodes");
-        ctx.print(format!("{pretty}\n"))?;
-        return Ok(None);
-    }
-    Ok(Some(Prepared(variables)))
 }
 
 enum Outcome {
@@ -298,26 +447,38 @@ fn refusal(refusals: &[(&str, Vec<u8>)]) -> Error {
 /// `variables` with the fields a rewrite printed in place of their own. The
 /// output is decoded straight from its bytes, so an unknown or repeated key
 /// is an error.
-fn rewrite<V: Covered>(id: &str, variables: &V, stdout: &[u8]) -> Result<V> {
+fn rewrite<M: Covered>(id: &str, variables: &M::Variables, stdout: &[u8]) -> Result<M::Variables> {
     let invalid =
         |message: String| Error::new(format!("Hook {id} {message}")).with_hint(PROTOCOL_HINT);
     // Config refuses a rewrite on an operation that can only be checked.
     assert!(
-        V::Rewrite::NAME.is_some(),
+        M::Rewrite::NAME.is_some(),
         "hook {id} ran as a rewrite on {}",
-        V::OP
+        M::OP
     );
     // A derived struct also decodes from a JSON array, so the shape is
     // checked first.
     if stdout.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
         return Err(invalid("did not print a JSON object".to_owned()));
     }
-    let output: V::Rewrite = serde_json::from_slice(stdout)
+    let output: M::Rewrite = serde_json::from_slice(stdout)
         .map_err(|error| invalid(format!("printed an invalid rewrite: {error}")))?;
     output.apply(variables).map_err(invalid)
 }
 
-impl Prepared<AddCommentVariables> {
+impl Prepared<AttachmentCreate> {
+    /// The attachment with the asset URL of the upload it was approved for.
+    pub fn with_url(mut self, url: String) -> Self {
+        assert!(
+            self.0.input.url.is_empty(),
+            "an attachment's URL is set once, from its upload"
+        );
+        self.0.input.url = url;
+        self
+    }
+}
+
+impl Prepared<AddComment> {
     /// Appends the links of the files uploaded once the hooks passed: after
     /// a blank line, one per line, as `--attach` always has. With no links
     /// the approved body is sent as it is.

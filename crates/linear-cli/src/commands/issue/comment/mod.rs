@@ -23,6 +23,7 @@ pub fn run(ctx: &Ctx, command: &IssueCommentCommand) -> Result<()> {
                 comment_ids: &args.comment_ids,
                 with: args.with.as_deref(),
                 bulk: &args.bulk,
+                hook: &args.hook,
             },
         ),
         IssueCommentCommand::Unresolve(args) => resolve_or_unresolve::run(
@@ -32,6 +33,7 @@ pub fn run(ctx: &Ctx, command: &IssueCommentCommand) -> Result<()> {
                 comment_ids: &args.comment_ids,
                 with: None,
                 bulk: &args.bulk,
+                hook: &args.hook,
             },
         ),
     }

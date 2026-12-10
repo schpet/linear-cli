@@ -25,6 +25,7 @@ mod config;
 mod error;
 mod http;
 
+use crate::hook::{Covered, Prepared};
 use std::sync::Arc;
 
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -206,12 +207,15 @@ impl LinearClient {
     }
 
     /// Runs a mutation operation. Mutations are sent once and never retried.
-    pub async fn mutate<M, V>(&self, variables: V) -> Result<M, RequestError>
+    /// Sends a write that passed its pre-write hooks. Every mutation a
+    /// command sends goes through here, so none can skip them; `linear api`
+    /// sends its own documents.
+    pub async fn mutate<M>(&self, write: Prepared<M>) -> Result<M, RequestError>
     where
-        M: cynic::MutationBuilder<V> + DeserializeOwned,
-        V: Serialize,
+        M: Covered + cynic::MutationBuilder<M::Variables> + DeserializeOwned,
+        M::Variables: Serialize,
     {
-        self.execute(M::build(variables)).await
+        self.execute(M::build(write.into_inner())).await
     }
 
     /// Sends a built operation and decodes its data as `T`, usually the

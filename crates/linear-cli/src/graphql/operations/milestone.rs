@@ -17,13 +17,19 @@ pub struct CreateProjectMilestoneVariables {
 
 /// Absent optionals are omitted; supplied strings, including empty ones, are
 /// sent verbatim.
-#[derive(cynic::InputObject, Clone, Debug, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "ProjectMilestoneCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The milestone the command proposes to create, with its Markdown `description` when the command sends one. `projectId` is a Linear UUID."
+)]
 pub struct ProjectMilestoneCreateInput {
     pub project_id: String,
     pub name: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub target_date: Option<TimelessDate>,
 }
@@ -80,17 +86,26 @@ pub struct UpdateProjectMilestoneVariables {
 }
 
 /// Absent values are omitted; update never clears an existing field.
-#[derive(cynic::InputObject, Clone, Debug, PartialEq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[cynic(schema = "linear", graphql_type = "ProjectMilestoneUpdateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The milestone fields the command changes; an omitted field is left as it is."
+)]
 pub struct ProjectMilestoneUpdateInput {
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub target_date: Option<TimelessDate>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub sort_order: Option<Float>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
 }

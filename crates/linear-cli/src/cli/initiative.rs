@@ -113,6 +113,8 @@ pub struct InitiativeCreate {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -124,6 +126,8 @@ pub struct InitiativeArchive {
     pub confirm: super::ConfirmArgs,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -157,6 +161,8 @@ pub struct InitiativeUpdate {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -166,6 +172,8 @@ pub struct InitiativeUnarchive {
     pub initiative_id: String,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -177,6 +185,8 @@ pub struct InitiativeDelete {
     pub confirm: super::ConfirmArgs,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -190,6 +200,8 @@ pub struct InitiativeAddProject {
     /// Position among the initiative's projects
     #[arg(long, value_name = "NUMBER", value_parser = super::values::sort_order, allow_negative_numbers = true)]
     pub sort_order: Option<Float>,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -202,6 +214,8 @@ pub struct InitiativeRemoveProject {
     pub project: String,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -232,7 +246,7 @@ pub struct InitiativeCommentAdd {
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub body_file: Option<TextSource>,
     /// Reply to this top-level comment (by ID)
-    #[arg(long, short = 'p', visible_alias = "parent", value_name = "COMMENT", value_parser = NonBlank)]
+    #[arg(long, short = 'p', visible_alias = "parent", value_name = "COMMENT", value_parser = super::values::parent_comment_id)]
     pub reply_to: Option<String>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,

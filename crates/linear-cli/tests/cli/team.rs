@@ -1,7 +1,7 @@
 //! The `team` command group (`team id` is covered in config.rs).
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear, assert_json};
+use crate::support::{Cli, MockLinear, assert_json, hooks};
 use crate::web::{open_stubs, opened};
 
 const ENG_ID: &str = "team-eng-id";
@@ -454,7 +454,7 @@ fn create_without_a_name_fails_before_any_request() {
 fn issue_page(identifiers: &[&str], end_cursor: Value, has_next: bool) -> Value {
     let nodes: Vec<Value> = identifiers
         .iter()
-        .map(|identifier| json!({ "id": format!("id-{identifier}"), "identifier": identifier }))
+        .map(|identifier| json!({ "identifier": identifier }))
         .collect();
     json!({ "team": { "issues": page(nodes, end_cursor, has_next) } })
 }
@@ -535,8 +535,8 @@ fn delete_moves_every_issue_before_deleting() {
     assert_eq!(
         move_variables(&api),
         [
-            json!({ "id": "id-SRC-1", "teamId": "t-dest" }),
-            json!({ "id": "id-SRC-2", "teamId": "t-dest" }),
+            json!({ "id": "SRC-1", "input": { "teamId": "t-dest" } }),
+            json!({ "id": "SRC-2", "input": { "teamId": "t-dest" } }),
         ]
     );
     assert_eq!(api.variables("DeleteTeam"), json!({ "id": "t-src" }));
@@ -761,4 +761,71 @@ fn list_web_conflicts_with_json() {
     Cli::new()
         .run(&["team", "list", "--web", "--json"])
         .usage_error();
+}
+
+/// A team `SRC` with issues SRC-1 and SRC-2, to be deleted after moving
+/// them to `DEST`.
+fn delete_with_moves(api: &MockLinear) {
+    api.on("ResolveTeam", resolved("t-src", "SRC", "Source"))
+        .on("ResolveTeam", resolved("t-dest", "DEST", "Destination"))
+        .on(
+            "GetTeamIssuesForMove",
+            issue_page(&["SRC-1", "SRC-2"], Value::Null, false),
+        );
+}
+
+#[test]
+fn create_and_delete_dry_runs_print_every_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["team", "create", "--name", "Platform", "--key", "PLT"]
+        ),
+        [json!({ "v": 1, "op": "team.create", "workspace": null,
+                 "input": { "name": "Platform", "key": "PLT" } })]
+    );
+    // No --yes: a dry run asks nothing. Each move is an issue update.
+    delete_with_moves(&api);
+    let moved = |id: &str| {
+        json!({ "v": 1, "op": "issue.update", "workspace": null, "id": id,
+                "input": { "teamId": "t-dest" } })
+    };
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["team", "delete", "SRC", "--move-issues", "DEST"]
+        ),
+        [
+            moved("SRC-1"),
+            moved("SRC-2"),
+            json!({ "v": 1, "op": "team.delete", "workspace": null, "id": "t-src",
+                    "input": {} }),
+        ]
+    );
+}
+
+#[test]
+fn a_refused_team_delete_moves_no_issue() {
+    let api = MockLinear::start();
+    delete_with_moves(&api);
+    let cli = hooks::refusing(Cli::for_api(&api), &["team.delete"]);
+    cli.run(&["team", "delete", "SRC", "--yes", "--move-issues", "DEST"])
+        .refused()
+        .stderr_has("gate: Not today");
+    hooks::assert_no_writes(&api);
+}
+
+#[test]
+fn a_refused_move_stops_the_other_moves_and_the_delete() {
+    let api = MockLinear::start();
+    delete_with_moves(&api);
+    let cli = hooks::refusing_when(Cli::for_api(&api), &["issue.update"], "\"id\":\"SRC-2\"");
+    cli.run(&["team", "delete", "SRC", "--yes", "--move-issues", "DEST"])
+        .refused()
+        .stderr_has("gate: Not this one");
+    hooks::assert_no_writes(&api);
 }

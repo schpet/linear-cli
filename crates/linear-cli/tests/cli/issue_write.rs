@@ -2,7 +2,7 @@
 //! `issue delete`.
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear, Run};
+use crate::support::{Cli, MockLinear, Run, hooks};
 use crate::team::{resolve_vars, resolved};
 
 const ENG_ID: &str = "team-eng-id";
@@ -1937,4 +1937,131 @@ fn update_explains_a_deleted_parent_when_the_target_is_live() {
         .run(&["issue", "update", "ENG-1", "--parent", "ENG-2"])
         .not_found()
         .stderr_has("ENG-2 was deleted");
+}
+
+fn by_id(op: &str, id: &str) -> Value {
+    json!({ "v": 1, "op": op, "workspace": null, "id": id, "input": {} })
+}
+
+#[test]
+fn archive_unarchive_and_delete_dry_runs_print_the_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    // No --yes: a dry run asks nothing.
+    api.on("GetIssueSummary", archive_details(Value::Null));
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["issue", "archive", "ENG-1"]),
+        [by_id("issue.archive", "ENG-1")]
+    );
+    api.on(
+        "GetIssueSummary",
+        unarchive_details(json!("2026-01-01T00:00:00.000Z"), Value::Null),
+    );
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["issue", "unarchive", "ENG-1"]),
+        [by_id("issue.unarchive", "ENG-1")]
+    );
+    api.on("GetIssueSummary", archive_details(Value::Null));
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["issue", "delete", "ENG-1"]),
+        [by_id("issue.delete", "ENG-1")]
+    );
+    // An issue left as it is proposes nothing, and says so on stderr:
+    // stdout holds only envelopes, here none.
+    api.on(
+        "GetIssueSummary",
+        archive_details(json!("2026-01-01T00:00:00.000Z")),
+    );
+    let run = cli.run(&["issue", "archive", "ENG-1", "--dry-run"]);
+    run.success().stderr_has(
+        "Issue \"ENG-1: Old work\" is already archived, so there is no write to preview.",
+    );
+    assert_eq!(run.stdout, "", "{run}");
+    hooks::assert_no_writes(&api);
+}
+
+#[test]
+fn a_refusing_check_stops_an_issue_delete() {
+    let api = MockLinear::start();
+    api.on("GetIssueSummary", archive_details(Value::Null));
+    let cli = hooks::refusing(Cli::for_api(&api), &["issue.delete"]);
+    cli.run(&["issue", "delete", "ENG-1", "--yes"])
+        .refused()
+        .stderr_has("gate: Not today");
+    assert_eq!(api.operations(), ["GetIssueSummary"]);
+}
+
+#[test]
+fn a_refusal_of_the_last_bulk_archive_sends_none() {
+    let api = MockLinear::start();
+    for id in ["ENG-1", "ENG-2", "ENG-3"] {
+        api.on_variables(
+            "GetIssueSummary",
+            json!({ "id": id }),
+            json!({ "issue": { "identifier": id, "title": "t", "trashed": null, "archivedAt": null } }),
+        );
+    }
+    let cli = hooks::refusing_when(Cli::for_api(&api), &["issue.archive"], "\"id\":\"ENG-3\"");
+    cli.run(&[
+        "issue", "archive", "--yes", "--bulk", "ENG-1", "ENG-2", "ENG-3",
+    ])
+    .refused()
+    .stderr_has("gate: Not this one");
+    hooks::assert_no_writes(&api);
+}
+
+#[test]
+fn a_bulk_dry_run_proposes_only_the_issues_it_changes() {
+    let api = MockLinear::start();
+    for (id, archived_at) in [
+        ("ENG-1", Value::Null),
+        ("ENG-2", json!("2026-01-01T00:00:00.000Z")),
+        ("ENG-3", Value::Null),
+    ] {
+        api.on_variables(
+            "GetIssueSummary",
+            json!({ "id": id }),
+            json!({ "issue": { "identifier": id, "title": "t", "trashed": null, "archivedAt": archived_at } }),
+        );
+    }
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["issue", "archive", "--bulk", "ENG-1", "ENG-2", "ENG-3"]
+        ),
+        [
+            by_id("issue.archive", "ENG-1"),
+            by_id("issue.archive", "ENG-3")
+        ]
+    );
+}
+
+/// A moved issue's old identifier still finds it, but its write names the
+/// issue where it is now, so a hook keyed on the team sees the right one;
+/// two names for one issue propose one write.
+#[test]
+fn archive_names_a_moved_issue_by_its_current_identifier() {
+    let moved = json!({ "issue": { "identifier": "OPS-42", "title": "Moved",
+                                   "trashed": null, "archivedAt": null } });
+    let api = MockLinear::start();
+    api.on("GetIssueSummary", moved.clone());
+    let cli = Cli::for_api(&api);
+    let envelopes = hooks::dry_run(&api, &cli, &["issue", "archive", "ENG-7"]);
+    assert_eq!(envelopes.len(), 1);
+    assert_eq!(envelopes[0]["id"], "OPS-42");
+
+    api.on("GetIssueSummary", moved.clone())
+        .on("GetIssueSummary", moved);
+    let envelopes = hooks::dry_run(
+        &api,
+        &cli,
+        &["issue", "archive", "--bulk", "ENG-7", "OPS-42"],
+    );
+    let ids = envelopes
+        .iter()
+        .map(|e| e["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["OPS-42"]);
 }

@@ -6,10 +6,11 @@ use crate::cli::document::DocumentCreate;
 use crate::cli::values::IssueRef;
 use crate::commands::team_key::configured_team_key;
 use crate::commands::text_input;
-use crate::commands::{confirm, lookup_prompt, outcome};
+use crate::commands::{confirm, draft, lookup_prompt, outcome};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::document::*;
+use crate::hook::Op;
 use crate::platform::editor;
 use crate::platform::prompt::{Choice, Prompter, Text};
 
@@ -21,6 +22,7 @@ pub fn run(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
 }
 
 fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::DocumentCreate], &[])?;
     let optional = ctx.optional_prompts(args.interactive)?;
     let mut fields = Fields {
         title: args.title.clone(),
@@ -30,6 +32,7 @@ fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
             (None, None) => None,
         },
         icon: args.icon.clone(),
+        content_typed: false,
     };
     let flags = Attachment {
         project: args.project.clone(),
@@ -72,6 +75,7 @@ fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
             ctx.eprint("Opening editor for document content...\n")?;
             typed = true;
             let content = optional_editor(ctx)?;
+            fields.content_typed = content.is_some();
             if content.is_none() {
                 ctx.eprint("No content entered. Creating document without content.\n")?;
             }
@@ -81,6 +85,7 @@ fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
         };
     }
     if typed
+        && !args.hook.dry_run
         && !confirm::proceed(
             ctx,
             args.confirm.yes,
@@ -90,27 +95,41 @@ fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
         return Ok(());
     }
     let client = ctx.client()?;
+    // Content typed in the editor or at a prompt, saved if the hooks stop
+    // the write, as it was before any rewrite.
+    let typed_content = fields.content.clone().filter(|_| fields.content_typed);
     let mut input = DocumentUpdateInput {
         content: fields.content,
         icon: fields.icon,
         ..Default::default()
     };
     set_target(&mut input, kind, target_id);
+    let variables = CreateDocumentVariables {
+        input: DocumentCreateInput {
+            title,
+            content: input.content,
+            icon: input.icon,
+            project_id: input.project_id,
+            issue_id: input.issue_id,
+            initiative_id: input.initiative_id,
+            team_id: input.team_id,
+            cycle_id: input.cycle_id,
+            release_id: input.release_id,
+        },
+    };
+    let prepared =
+        crate::hook::prepare::<CreateDocument>(ctx, &args.hook, variables).map_err(|error| {
+            match &typed_content {
+                Some(text) => draft::rescue(error, text, draft::Kind::Document),
+                None => error,
+            }
+        });
+    let Some(write) = prepared? else {
+        return Ok(());
+    };
     let created = ctx.spin(true, async {
         let data: CreateDocument = client
-            .mutate(CreateDocumentVariables {
-                input: DocumentCreateInput {
-                    title,
-                    content: input.content,
-                    icon: input.icon,
-                    project_id: input.project_id,
-                    issue_id: input.issue_id,
-                    initiative_id: input.initiative_id,
-                    team_id: input.team_id,
-                    cycle_id: input.cycle_id,
-                    release_id: input.release_id,
-                },
-            })
+            .mutate(write)
             .await
             .map_err(|failure| failure.into_create_error("document"))?;
         if !data.document_create.success {
@@ -128,7 +147,7 @@ fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
 
 /// Opens an empty editor; `None` when nothing was written.
 fn optional_editor(ctx: &Ctx) -> Result<Option<String>> {
-    Ok(text_input::edited_body(&ctx.edit_text("")?))
+    Ok(text_input::edited_markdown(&ctx.edit_text("")?))
 }
 
 /// A new document's fields, from flags or prompts.
@@ -136,6 +155,9 @@ struct Fields {
     title: Option<String>,
     content: Option<String>,
     icon: Option<String>,
+    /// Whether `content` was typed, in the editor or at a prompt, rather
+    /// than given by a flag, a file or stdin.
+    content_typed: bool,
 }
 
 /// What to attach the document to, as flags or answers name it.
@@ -178,7 +200,9 @@ fn prompt(
     if optional {
         if ask_content {
             let editor = editor::configured_name(&ctx.config().child_env);
-            fields.content = prompt_content(ctx, prompter, editor.as_deref())?;
+            let (content, typed) = prompt_content(ctx, prompter, editor.as_deref())?;
+            fields.content = content;
+            fields.content_typed = typed && fields.content.is_some();
         }
         if fields.icon.is_none() {
             fields.icon =
@@ -260,13 +284,14 @@ fn attachment(prompter: &Prompter<'_>, default_team: Option<&str>) -> Result<Att
     Ok(answer)
 }
 
-/// Asks where the content comes from, then for the content. The editor
-/// named `editor` is offered when one is configured.
+/// Asks where the content comes from, then for the content, and whether it
+/// was typed (inline or in the editor). The editor named `editor` is
+/// offered when one is configured.
 fn prompt_content(
     ctx: &Ctx,
     prompter: &Prompter<'_>,
     editor: Option<&str>,
-) -> Result<Option<String>> {
+) -> Result<(Option<String>, bool)> {
     let mut methods = vec![
         Choice::new("Skip (no content)", Content::Skip),
         Choice::new("Enter inline", Content::Inline),
@@ -276,13 +301,14 @@ fn prompt_content(
     }
     methods.push(Choice::new("Read from file", Content::File));
     Ok(match prompter.select("Content:", methods)? {
-        Content::Skip => None,
-        Content::Inline => {
-            text_input::edited_body(&prompter.text(Text::new("Content (markdown):"))?)
-        }
+        Content::Skip => (None, false),
+        Content::Inline => (
+            text_input::edited_body(&prompter.text(Text::new("Content (markdown):"))?),
+            true,
+        ),
         Content::File => {
             let path = prompter.text(Text::new("File path:").required())?;
-            read_file(Path::new(&path))?
+            (read_file(Path::new(&path))?, false)
         }
         Content::Editor => {
             let label = editor.expect("the editor option is offered only with an editor");
@@ -294,7 +320,7 @@ fn prompt_content(
                     content.chars().count()
                 ))?;
             }
-            content
+            (content, true)
         }
     })
 }

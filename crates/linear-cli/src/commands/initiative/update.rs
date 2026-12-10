@@ -16,6 +16,7 @@ use crate::graphql::operations::initiative::{
     UpdateVariables, UpdatedInitiative,
 };
 use crate::graphql::scalars::TimelessDate;
+use crate::hook::{Op, Prepared};
 use crate::platform::prompt::{Choice, Prompter, Text};
 
 pub fn run(ctx: &Ctx, args: &InitiativeUpdate) -> Result<()> {
@@ -23,6 +24,7 @@ pub fn run(ctx: &Ctx, args: &InitiativeUpdate) -> Result<()> {
 }
 
 fn update(ctx: &Ctx, args: &InitiativeUpdate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::InitiativeUpdate], &[])?;
     let original = &args.initiative_id;
     let reference = super::common::reference(ctx, original)?;
     let flags = Changes {
@@ -51,10 +53,10 @@ fn update(ctx: &Ctx, args: &InitiativeUpdate) -> Result<()> {
         ctx.eprint(format!("\nUpdating initiative: {}\n\n", current.name))?;
         let changes = prompt(&ctx.prompter()?, &current)?;
         if changes.is_empty() {
-            return ctx.print(outcome::NO_CHANGES);
+            return outcome::unchanged(ctx, args.hook.dry_run, outcome::NO_CHANGES);
         }
         let question = format!("Save these changes to \"{}\"?", current.name);
-        if !confirm::proceed(ctx, args.confirm.yes, &question)? {
+        if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
             return Ok(());
         }
         (id, changes)
@@ -65,13 +67,18 @@ fn update(ctx: &Ctx, args: &InitiativeUpdate) -> Result<()> {
         )?;
         (id, flags)
     };
-    let updated = ctx.spin(true, async {
-        let owner_id = match &changes.owner {
-            Some(owner) => Some(refs::user::resolve(client, owner, "Owner").await?),
-            None => None,
-        };
-        submit(client, &id, changes.into_input(owner_id)).await
-    })?;
+    let owner_id = match &changes.owner {
+        Some(owner) => Some(ctx.spin(true, refs::user::resolve(client, owner, "Owner"))?),
+        None => None,
+    };
+    let variables = UpdateVariables {
+        id,
+        input: changes.into_input(owner_id),
+    };
+    let Some(write) = crate::hook::prepare::<UpdateInitiative>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let updated = ctx.spin(true, submit(client, write))?;
     ctx.print(outcome::done(
         "Updated",
         "initiative",
@@ -126,15 +133,9 @@ async fn details(client: &LinearClient, id: &str, original: &str) -> Result<Curr
 
 async fn submit(
     client: &LinearClient,
-    id: &str,
-    input: InitiativeUpdateInput,
+    write: Prepared<UpdateInitiative>,
 ) -> Result<UpdatedInitiative> {
-    let result: UpdateInitiative = client
-        .mutate(UpdateVariables {
-            id: id.to_owned(),
-            input,
-        })
-        .await?;
+    let result: UpdateInitiative = client.mutate(write).await?;
     if !result.initiative_update.success {
         return Err(Error::new("Linear did not update the initiative"));
     }

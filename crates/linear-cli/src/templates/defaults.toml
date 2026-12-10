@@ -644,7 +644,9 @@ guide_help_notes = '''
 - `--no-pager` exists only on `issue mine`, `issue query`, `issue view`,
   `issue history` and `project view`. Other commands reject it.
 - Exit status 6: a configured pre-write hook refused the write; fix it as the
-  message says. `--dry-run` on a covered write prints it without sending it.
+  message says. `--dry-run` on any write command prints the write as JSON
+  without sending it, one object per write, and asks for no confirmation.
+  `linear api` runs no hooks and has no `--dry-run`.
 - Never run `linear hook trust` yourself; ask the user to. Pass
   `--skip-hook ID` only when the user asks.
 {% endblock %}'''

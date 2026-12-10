@@ -1,7 +1,7 @@
 //! `issue comment` add, update, delete and list.
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear};
+use crate::support::{Cli, MockLinear, hooks};
 
 const COMMENT_ID: &str = "7d2e4f1a-3b5c-4d6e-8f90-a1b2c3d4e5f6";
 
@@ -75,7 +75,7 @@ fn add_refuses_a_parent_url_before_uploading_or_looking_up() {
             "--parent",
             "https://linear.app/acme/issue/ENG-1/title#comment-abcdef12",
         ])
-        .failure()
+        .usage_error()
         .stderr_has("links to a comment");
     assert!(api.requests().is_empty());
     Cli::for_api(&api)
@@ -89,7 +89,7 @@ fn add_refuses_a_parent_url_before_uploading_or_looking_up() {
             "--parent",
             "https://linear.app/acme/issue/ENG-1",
         ])
-        .failure()
+        .usage_error()
         .stderr_has("is a Linear URL");
     assert!(api.requests().is_empty());
 }
@@ -209,6 +209,61 @@ fn add_stops_when_an_upload_fails() {
         .run(&["issue", "comment", "add", "ENG-1", "--attach", "notes.txt"])
         .failure();
     assert!(!api.operations().contains(&"AddComment".to_owned()));
+}
+
+/// When the second of two files changed after it was checked (the hook on
+/// the first file's upload swaps it, before the second's hook runs), it is
+/// not uploaded, no comment is added, and the error names the file already
+/// uploaded, which nothing links to.
+#[test]
+fn add_names_the_files_uploaded_before_one_that_changed() {
+    let api = MockLinear::start();
+    api.on(
+        "FileUpload",
+        file_upload(&api, "shot.png", "/signed/shot.png"),
+    )
+    .on_http("PUT", "/signed/shot.png", 200, b"");
+    let cli = Cli::for_api(&api)
+        .file("cwd/shot.png", "png-bytes")
+        .file("cwd/notes.txt", "some notes\n");
+    let notes = cli.path("cwd/notes.txt");
+    let cli = cli
+        .file(
+            "home/.config/linear/linear.toml",
+            "[hooks.swap]\non = [\"file.upload\"]\ncheck = \"~/swap/run\"\n",
+        )
+        .script(
+            "home/swap/run",
+            &format!(
+                "case \"$(cat)\" in *shot.png*) printf 'SOME NOTES\\n' > '{}' ;; esac",
+                notes.display()
+            ),
+        );
+    cli.run(&[
+        "issue",
+        "comment",
+        "add",
+        "ENG-1",
+        "--body",
+        "See",
+        "--attach",
+        "shot.png",
+        "--attach",
+        "notes.txt",
+    ])
+    .failure()
+    .stderr_has("notes.txt changed after its hooks ran")
+    .stderr_has(
+        "notes.txt was not uploaded; shot.png was uploaded before it, but nothing links to it",
+    );
+    let puts: Vec<_> = api
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "PUT")
+        .map(|request| request.body)
+        .collect();
+    assert_eq!(puts, [b"png-bytes".to_vec()]);
+    assert_eq!(api.operations(), ["FileUpload", ""]);
 }
 
 #[test]
@@ -687,7 +742,7 @@ fn add_refuses_a_reply_to_that_is_not_a_uuid_before_any_request() {
             "comment-1",
         ])
         .usage_error()
-        .stderr_has("Not a comment UUID: comment-1");
+        .stderr_has("not a comment UUID; --reply-to takes the UUID");
     assert!(api.requests().is_empty());
 }
 
@@ -1012,6 +1067,14 @@ fn resolve_and_unresolve_leave_a_thread_already_in_that_state() {
                 "Comment thread {THREAD_A} on ENG-7 is already {state}.\n"
             ));
         assert_eq!(api.operations(), ["GetCommentForResolution"], "{command}");
+
+        // A dry run says so on stderr; stdout holds no envelope.
+        api.on("GetCommentForResolution", thread(THREAD_A, resolved, None));
+        let run = Cli::for_api(&api).run(&["issue", "comment", command, THREAD_A, "--dry-run"]);
+        run.success().stderr_has(&format!(
+            "Comment thread {THREAD_A} on ENG-7 is already {state}, so there is no write to preview.\n"
+        ));
+        assert_eq!(run.stdout, "", "{run}");
     }
 }
 
@@ -1021,23 +1084,105 @@ fn resolve_refuses_urls_and_non_uuids_before_any_request() {
     let cli = Cli::for_api(&api);
     cli.run(&["issue", "comment", "resolve", "not-a-uuid"])
         .usage_error()
-        .stderr_has("Not a comment UUID: not-a-uuid");
+        .stderr_has("invalid value 'not-a-uuid'")
+        .stderr_has("not a comment UUID; pass the comment's full UUID");
     cli.run(&["issue", "comment", "resolve", THREAD_A, THREAD_B, "nope"])
         .usage_error()
-        .stderr_has("Not a comment UUID: nope");
+        .stderr_has("invalid value 'nope'");
     cli.run(&["issue", "comment", "resolve", THREAD_A, "--with", "nope"])
         .usage_error();
+    // IDs read with --bulk are checked the same way, before any request.
+    cli.run(&["issue", "comment", "resolve", "--bulk", THREAD_A, "nope"])
+        .usage_error()
+        .stderr_has("invalid value 'nope'")
+        .stderr_has("not a comment UUID");
+    // As clap parses them: before a --bulk-file is opened.
+    cli.run(&[
+        "issue",
+        "comment",
+        "unresolve",
+        "--bulk",
+        "nope",
+        "--bulk-file",
+        "missing.txt",
+    ])
+    .usage_error()
+    .stderr_has("invalid value 'nope'");
     cli.run(&[
         "issue",
         "comment",
         "resolve",
         "https://linear.app/acme/issue/ENG-7/title#comment-a1111111",
     ])
-    .failure()
+    .usage_error()
     .stderr_has("only carries the first eight characters");
     cli.run(&["issue", "comment", "unresolve"])
         .usage_error()
         .stderr_has("No comment IDs given");
+    assert!(api.requests().is_empty());
+}
+
+/// Commands that take a comment or milestone UUID refuse anything else as
+/// a usage error before any hook or request, explaining a pasted URL.
+#[test]
+fn comment_and_milestone_uuids_are_checked_before_anything_runs() {
+    let api = MockLinear::start();
+    let cli = hooks::refusing(
+        Cli::for_api(&api),
+        &[
+            "comment.update",
+            "comment.delete",
+            "milestone.update",
+            "milestone.delete",
+        ],
+    );
+    for (args, said) in [
+        (
+            &["issue", "comment", "update", "not-a-uuid", "--body", "X"][..],
+            "not a comment UUID",
+        ),
+        (
+            &["issue", "comment", "delete", "not-a-uuid", "-y"],
+            "not a comment UUID",
+        ),
+        (
+            &[
+                "issue",
+                "comment",
+                "update",
+                "https://linear.app/acme/issue/ENG-7/title#comment-a1111111",
+                "--body",
+                "X",
+            ],
+            "only carries the first eight characters",
+        ),
+        (
+            &["milestone", "update", "not-a-uuid", "--name", "X"],
+            "not a milestone UUID",
+        ),
+        (
+            &[
+                "milestone",
+                "update",
+                "https://linear.app/acme/project/x-000000000001",
+                "--name",
+                "X",
+            ],
+            "is a Linear URL, and this command does not take one. Pass a milestone UUID.",
+        ),
+        (
+            &["milestone", "delete", "not-a-uuid", "-y"],
+            "not a milestone UUID",
+        ),
+    ] {
+        for dry_run in [false, true] {
+            let mut args = args.to_vec();
+            if dry_run {
+                args.push("--dry-run");
+            }
+            cli.run(&args).usage_error().stderr_has(said);
+        }
+    }
     assert!(api.requests().is_empty());
 }
 
@@ -1552,4 +1697,144 @@ fn add_escapes_a_hostile_file_name_in_its_link() {
          (https://uploads.linear.app/acme/notes]%28evil%29%0A#%20Injected%20%60x%60%20%3Cb%3E.txt)\n\
          [\\*\\*draft\\*\\*\\&copy\\;\\.txt](https://uploads.linear.app/acme/**draft**%26copy;.txt)"
     );
+}
+
+fn by_id(op: &str, id: &str, input: Value) -> Value {
+    json!({ "v": 1, "op": op, "workspace": null, "id": id, "input": input })
+}
+
+#[test]
+fn update_delete_resolve_and_unresolve_dry_runs_print_the_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "issue", "comment", "update", COMMENT_ID, "--body", "New body"
+            ]
+        ),
+        [by_id(
+            "comment.update",
+            COMMENT_ID,
+            json!({ "body": "New body" })
+        )]
+    );
+    // An uppercase UUID is sent in Linear's spelling, so hooks see one ID.
+    let upper = COMMENT_ID.to_ascii_uppercase();
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["issue", "comment", "update", &upper, "--body", "New body"]
+        ),
+        [by_id(
+            "comment.update",
+            COMMENT_ID,
+            json!({ "body": "New body" })
+        )]
+    );
+    // No --yes: a dry run asks nothing.
+    api.on("GetCommentForDelete", comment_for_delete());
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["issue", "comment", "delete", COMMENT_ID]),
+        [by_id("comment.delete", COMMENT_ID, json!({}))]
+    );
+    api.on_variables(
+        "GetCommentForResolution",
+        lookup_of(THREAD_A),
+        thread(THREAD_A, false, None),
+    )
+    .on_variables(
+        "GetCommentForResolution",
+        lookup_of(REPLY),
+        reply_in(REPLY, THREAD_A),
+    );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["issue", "comment", "resolve", THREAD_A, "--with", REPLY]
+        ),
+        [
+            json!({ "v": 1, "op": "comment.resolve", "workspace": null, "id": THREAD_A,
+                 "input": { "resolvingCommentId": REPLY } })
+        ]
+    );
+    api.on("GetCommentForResolution", thread(THREAD_A, true, None));
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["issue", "comment", "unresolve", THREAD_A]),
+        [by_id("comment.unresolve", THREAD_A, json!({}))]
+    );
+}
+
+#[test]
+fn a_refusing_check_stops_a_comment_update() {
+    let api = MockLinear::start();
+    let cli = hooks::refusing(Cli::for_api(&api), &["comment.update"]);
+    cli.run(&[
+        "issue", "comment", "update", COMMENT_ID, "--body", "New body",
+    ])
+    .refused()
+    .stderr_has("gate: Not today");
+    assert!(api.requests().is_empty());
+}
+
+/// A comment edited in the editor survives a refusal, saved where the
+/// error says.
+#[test]
+fn an_edited_comment_is_saved_when_a_hook_refuses_it() {
+    let api = MockLinear::start();
+    api.on("GetComment", json!({ "comment": { "body": "Old body" } }));
+    let cli = hooks::refusing(Cli::for_api(&api), &["comment.update"])
+        .file("tmp/.keep", "")
+        .stub_bin("editor", APPENDING_EDITOR)
+        .env("VISUAL", "editor");
+    let tmp = cli.path("tmp");
+    std::fs::remove_file(tmp.join(".keep")).expect("empty the temporary directory");
+    let cli = cli.env("TMPDIR", &tmp.display().to_string());
+    let run = cli.run_tty(
+        &["issue", "comment", "update", COMMENT_ID],
+        &[("Save the edited comment? (y/N)", "y\r")],
+    );
+    run.refused().stdout_has("Not today");
+    let drafts: Vec<_> = std::fs::read_dir(&tmp)
+        .expect("temporary directory")
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    let [draft] = drafts.as_slice() else {
+        panic!("one draft: {drafts:?}")
+    };
+    assert_eq!(
+        std::fs::read_to_string(draft).expect("draft"),
+        "Old body (edited)"
+    );
+    run.stdout_has(&format!(
+        "Your comment is saved in {}; to try again without retyping it, pass `--body-file {}`.",
+        draft.display(),
+        draft.display()
+    ));
+    hooks::assert_no_writes(&api);
+}
+
+#[test]
+fn a_refusal_of_the_last_bulk_resolve_sends_none() {
+    let api = MockLinear::start();
+    for id in [THREAD_A, THREAD_B, THREAD_C] {
+        api.on_variables(
+            "GetCommentForResolution",
+            lookup_of(id),
+            thread(id, false, None),
+        );
+    }
+    let cli = hooks::refusing_when(
+        Cli::for_api(&api),
+        &["comment.resolve"],
+        &format!("\"id\":\"{THREAD_C}\""),
+    );
+    cli.run(&["issue", "comment", "resolve", THREAD_A, THREAD_B, THREAD_C])
+        .refused()
+        .stderr_has("gate: Not this one");
+    hooks::assert_no_writes(&api);
 }

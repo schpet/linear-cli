@@ -1,7 +1,7 @@
 //! The `initiative` command group.
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear, assert_json};
+use crate::support::{Cli, MockLinear, assert_json, hooks};
 use crate::web::{open_stubs, opened};
 
 const ID: &str = "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -1061,7 +1061,7 @@ fn comment_add_rejects_a_parent_link_before_any_request() {
             "-p",
             "https://linear.app/acme/project/x-000000000001",
         ])
-        .failure()
+        .usage_error()
         .stderr_has("Pass the UUID of the comment to reply to.");
     assert!(api.requests().is_empty());
 }
@@ -1161,4 +1161,148 @@ fn view_tty_ends_with_the_initiative_url() {
         .ends_with_footer(&format!("View this initiative on Linear: {URL}"));
     let piped = cli.run(&["initiative", "view", ID]);
     assert!(!piped.success().stdout.contains("on Linear:"), "{piped}");
+}
+
+fn envelope(op: &str, id: Option<&str>, input: Value) -> Value {
+    let mut envelope = json!({ "v": 1, "op": op, "workspace": null, "input": input });
+    if let Some(id) = id {
+        envelope["id"] = json!(id);
+    }
+    envelope
+}
+
+#[test]
+fn dry_runs_print_each_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["initiative", "create", "--name", "Roadmap"]),
+        [envelope(
+            "initiative.create",
+            None,
+            json!({ "name": "Roadmap" })
+        )]
+    );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["initiative", "update", ID, "--name", "Renamed"]
+        ),
+        [envelope(
+            "initiative.update",
+            Some(ID),
+            json!({ "name": "Renamed" })
+        )]
+    );
+    // No --yes: a dry run asks nothing.
+    api.on("GetInitiativeForArchive", archive_detail(Value::Null));
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["initiative", "archive", ID]),
+        [envelope("initiative.archive", Some(ID), json!({}))]
+    );
+    api.on("GetInitiativeForDelete", bulk_delete(ID, "Roadmap"));
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["initiative", "delete", ID]),
+        [envelope("initiative.delete", Some(ID), json!({}))]
+    );
+    api.on("GetInitiativeForUnarchive", unarchive_detail());
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["initiative", "unarchive", ID]),
+        [envelope("initiative.unarchive", Some(ID), json!({}))]
+    );
+    api.on("GetInitiativeProjectLinks", links(&[]));
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["initiative", "add-project", ID, PROJECT_ID]),
+        [envelope(
+            "initiative-project.create",
+            None,
+            json!({ "initiativeId": ID, "projectId": PROJECT_ID })
+        )]
+    );
+    api.on("GetInitiativeProjectLinks", links(&[("link-1", ID)]));
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["initiative", "remove-project", ID, PROJECT_ID]
+        ),
+        [envelope(
+            "initiative-project.delete",
+            Some("link-1"),
+            json!({})
+        )]
+    );
+}
+
+#[test]
+fn a_refusing_check_stops_an_initiative_write() {
+    let api = MockLinear::start();
+    api.on("GetInitiativeForArchive", archive_detail(Value::Null));
+    let cli = hooks::refusing(Cli::for_api(&api), &["initiative.archive"]);
+    cli.run(&["initiative", "archive", ID, "--yes"])
+        .refused()
+        .stderr_has("gate: Not today");
+    assert_eq!(api.operations(), ["GetInitiativeForArchive"]);
+}
+
+#[test]
+fn a_refusal_of_the_last_bulk_archive_sends_none() {
+    let api = MockLinear::start();
+    for (id, name) in [(ID, "Roadmap"), (OTHER_ID, "Other"), (THIRD_ID, "Third")] {
+        api.on_variables(
+            "GetInitiativeForArchive",
+            json!({ "id": id }),
+            bulk_archive(id, name),
+        );
+    }
+    let cli = hooks::refusing_when(
+        Cli::for_api(&api),
+        &["initiative.archive"],
+        &format!("\"id\":\"{THIRD_ID}\""),
+    );
+    cli.run(&[
+        "initiative",
+        "archive",
+        "--bulk",
+        ID,
+        OTHER_ID,
+        THIRD_ID,
+        "--yes",
+    ])
+    .refused()
+    .stderr_has("gate: Not this one");
+    hooks::assert_no_writes(&api);
+}
+
+/// A dry run that finds nothing to change prints no envelope: stdout stays
+/// empty, and stderr says why there is no write.
+#[test]
+fn dry_runs_that_change_nothing_leave_stdout_empty() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    api.on(
+        "GetInitiativeForArchive",
+        archive_detail(json!("2026-01-01T00:00:00.000Z")),
+    );
+    let not_archived = json!({ "initiatives": { "nodes": [{
+        "id": ID, "slugId": "1a2b3c4d5e6f", "name": "Roadmap", "archivedAt": null
+    }] } });
+    api.on("GetInitiativeForUnarchive", not_archived);
+    api.on("GetInitiativeProjectLinks", links(&[("link-1", ID)]));
+    for (args, said) in [
+        (&["initiative", "archive", ID][..], "is already archived"),
+        (&["initiative", "unarchive", ID], "is not archived"),
+        (
+            &["initiative", "add-project", ID, PROJECT_ID],
+            "is already linked to initiative",
+        ),
+    ] {
+        let run = cli.run(&[args, &["--dry-run"]].concat());
+        run.success()
+            .stderr_has(said)
+            .stderr_has(", so there is no write to preview.\n");
+        assert_eq!(run.stdout, "", "{run}");
+    }
+    hooks::assert_no_writes(&api);
 }

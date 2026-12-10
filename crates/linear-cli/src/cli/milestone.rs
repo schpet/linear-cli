@@ -77,6 +77,8 @@ pub struct MilestoneCreate {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -89,6 +91,7 @@ pub struct MilestoneCreate {
 ))]
 pub struct MilestoneUpdate {
     /// Milestone ID
+    #[arg(value_parser = super::values::milestone_id)]
     pub id: String,
     /// New name
     #[arg(long, value_parser = NonBlank)]
@@ -105,12 +108,17 @@ pub struct MilestoneUpdate {
     /// Move the milestone to this project (ID, slug, or name)
     #[arg(long, value_parser = NonBlank)]
     pub project: Option<String>,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
 pub struct MilestoneDelete {
     /// Milestone ID
+    #[arg(value_parser = super::values::milestone_id)]
     pub id: String,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }

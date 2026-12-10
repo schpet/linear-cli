@@ -1,3 +1,4 @@
+pub mod hooks;
 mod json;
 mod mock;
 mod sandbox;

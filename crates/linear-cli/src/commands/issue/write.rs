@@ -5,7 +5,7 @@ use crate::{
     error::Error,
     graphql::{
         edit::Edit,
-        operations::issue::{CreateIssueVariables, UpdateIssueVariables},
+        operations::issue::{CreateIssue, UpdateIssue},
     },
     hook::Prepared,
     platform::prompt::{Choice, Text},
@@ -218,11 +218,11 @@ pub trait Backend: Clone + Send + 'static {
     ) -> impl Future<Output = Result<Option<String>, Error>> + Send;
     fn create(
         &self,
-        write: Prepared<CreateIssueVariables>,
+        write: Prepared<CreateIssue>,
     ) -> impl Future<Output = Result<Created, Error>> + Send;
     fn update(
         &self,
-        write: Prepared<UpdateIssueVariables>,
+        write: Prepared<UpdateIssue>,
     ) -> impl Future<Output = Result<Updated, Error>> + Send;
 }
 /// The questions issue creation asks, so tests can answer them.

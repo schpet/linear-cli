@@ -81,13 +81,19 @@ pub struct CreateIssueLabelVariables {
     pub input: IssueLabelCreateInput,
 }
 
-#[derive(cynic::InputObject, Clone, Debug, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "IssueLabelCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The label the command proposes to create; without `teamId` it is a workspace label."
+)]
 pub struct IssueLabelCreateInput {
     pub name: String,
     pub color: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub team_id: Option<String>,
 }

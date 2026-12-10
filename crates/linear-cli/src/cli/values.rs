@@ -123,9 +123,64 @@ impl TypedValueParser for NonBlank {
 /// config is read.
 pub fn status_update_id(value: &str) -> Result<String, String> {
     if crate::refs::is_linear_uuid(value) {
-        Ok(value.to_owned())
+        // Linear's spelling, so hooks see one ID for one update.
+        Ok(value.to_ascii_lowercase())
     } else {
         Err("not a status update ID; pass the `id` that `list <PROJECT or INITIATIVE> --json` prints".to_owned())
+    }
+}
+
+/// A comment's UUID, checked before any config is read. A comment link is
+/// refused with its own explanation (its anchor carries only the first eight
+/// characters of the ID), as are other Linear URLs and anything else that is
+/// not a UUID.
+pub fn comment_id(value: &str) -> Result<String, String> {
+    crate::refs::reject_comment_url(value).map_err(|error| explained(&error))?;
+    uuid(
+        value,
+        "a comment UUID",
+        "not a comment UUID; pass the comment's full UUID, from `linear issue comment list <issue> --json`",
+    )
+}
+
+/// `--reply-to`: the UUID of the top-level comment to reply to, checked as
+/// [`comment_id`] is.
+pub fn parent_comment_id(value: &str) -> Result<String, String> {
+    crate::refs::reject_comment_url(value).map_err(|error| explained(&error))?;
+    uuid(
+        value,
+        "the UUID of the comment to reply to",
+        "not a comment UUID; --reply-to takes the UUID of the top-level comment to reply to, as `comment list --json` shows it",
+    )
+}
+
+/// A milestone's UUID, checked before any config is read; a Linear URL or
+/// anything else that is not a UUID is refused.
+pub fn milestone_id(value: &str) -> Result<String, String> {
+    uuid(
+        value,
+        "a milestone UUID",
+        "not a milestone UUID; pass the `id` that `linear milestone list --project <project> --json` prints",
+    )
+}
+
+/// `value` when it is a UUID. A Linear URL is explained as one the command
+/// does not take, asking for `wanted`; anything else fails with `otherwise`.
+fn uuid(value: &str, wanted: &str, otherwise: &str) -> Result<String, String> {
+    reject_linear_url(value, wanted).map_err(|error| explained(&error))?;
+    if crate::refs::is_linear_uuid(value) {
+        // Linear's spelling, so hooks see one ID for one thing.
+        Ok(value.to_ascii_lowercase())
+    } else {
+        Err(otherwise.to_owned())
+    }
+}
+
+/// An error's message and hint, as one value-parser error.
+fn explained(error: &crate::error::Error) -> String {
+    match error.hint() {
+        Some(hint) => format!("{} {hint}", error.message()),
+        None => error.message().to_owned(),
     }
 }
 
