@@ -11,12 +11,15 @@ use crate::commands::team_key::configured_team_key;
 use crate::commands::{confirm, lookup_prompt};
 use crate::ctx::Ctx;
 use crate::error::{Error, Failure, Result, ResultExt};
+use crate::graphql::operations::initiative::{
+    AddProjectToInitiative, AddVariables, InitiativeToProjectCreateInput,
+};
 use crate::graphql::operations::project::ProjectStatusType;
 use crate::graphql::operations::project::{
-    AddProjectToInitiative, CreateProject, CreateProjectVariables, CreatedProject,
-    InitiativeLinkInput, LinkVariables, ProjectCreateInput,
+    CreateProject, CreateProjectVariables, CreatedProject, ProjectCreateInput,
 };
 use crate::graphql::scalars::TimelessDate;
+use crate::hook::{Batch, Op, Prepared};
 use crate::platform::prompt::{Choice, Prompter, Text};
 use crate::platform::style;
 use crate::refs::{self, initiative::InitiativeReference, team::ResolvedTeam, user::UserChoice};
@@ -44,6 +47,11 @@ enum StatusChoice {
 }
 
 fn create(ctx: &Ctx, args: &ProjectCreate) -> Result<()> {
+    let ops: &[Op] = match &args.initiative {
+        Some(_) => &[Op::ProjectCreate, Op::InitiativeProjectCreate],
+        None => &[Op::ProjectCreate],
+    };
+    crate::hook::preflight(ctx, &args.hook, ops, &[])?;
     let fields = &args.fields;
     let description = common::description(fields)?;
     let content = common::content(fields)?;
@@ -90,11 +98,11 @@ fn create(ctx: &Ctx, args: &ProjectCreate) -> Result<()> {
     };
     let teams = common::prepare_teams(&teams, &scope)?;
     let question = format!("Create project \"{name}\"?");
-    if interactive && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if interactive && !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
         return Ok(());
     }
     let client = ctx.client()?;
-    let (project, linked) = ctx.spin(!args.json, async {
+    let (input, link) = ctx.spin(!args.json, async {
         let team_ids: Vec<_> = common::teams(client, &teams)
             .await?
             .into_iter()
@@ -130,7 +138,19 @@ fn create(ctx: &Ctx, args: &ProjectCreate) -> Result<()> {
         for member in &args.member {
             member_ids.push(refs::user::resolve(client, member, "User").await?);
         }
+        // The project's ID is chosen here when it is to be linked, so the
+        // link's hooks can see it before the project exists.
+        let link = match initiative_id {
+            Some((original, initiative_id)) => {
+                let project_id = refs::new_v4().map_err(|error| {
+                    Error::new("Could not choose an ID for the new project").with_source(error)
+                })?;
+                Some((original, initiative_id, project_id))
+            }
+            None => None,
+        };
         let input = ProjectCreateInput {
+            id: link.as_ref().map(|(_, _, project_id)| project_id.clone()),
             name,
             team_ids,
             description: draft.description,
@@ -146,10 +166,39 @@ fn create(ctx: &Ctx, args: &ProjectCreate) -> Result<()> {
             color: args.color.clone().map(String::from),
             template_id,
         };
-        let project = submit(client, input).await?;
+        Ok::<_, Error>((input, link))
+    })?;
+    // The project, then its link, pass their hooks before either is sent.
+    let mut batch = Batch::new(ctx, &args.hook)?;
+    let create = batch.add::<CreateProject>(CreateProjectVariables { input })?;
+    let link = match link {
+        Some((original, initiative_id, project_id)) => {
+            let variables = AddVariables {
+                input: InitiativeToProjectCreateInput {
+                    initiative_id,
+                    project_id: project_id.clone(),
+                    sort_order: None,
+                },
+            };
+            Some((
+                original,
+                project_id,
+                batch.add::<AddProjectToInitiative>(variables)?,
+            ))
+        }
+        None => None,
+    };
+    let Some(approval) = batch.finish()? else {
+        return Ok(());
+    };
+    let (project, linked) = ctx.spin(!args.json, async {
+        let project = submit(client, create.approve(&approval)).await?;
         // The project exists now: a failed link is reported, not fatal to the output.
-        let linked = match initiative_id {
-            Some((original, id)) => Some((original, link(client, &project, id).await)),
+        let linked = match link {
+            Some((original, chosen, pending)) => Some((
+                original,
+                self::link(client, &project, &chosen, pending.approve(&approval)).await,
+            )),
             None => None,
         };
         Ok::<_, Error>((project, linked))
@@ -196,9 +245,9 @@ fn create(ctx: &Ctx, args: &ProjectCreate) -> Result<()> {
     }
 }
 
-async fn submit(client: &LinearClient, input: ProjectCreateInput) -> Result<CreatedProject> {
+async fn submit(client: &LinearClient, write: Prepared<CreateProject>) -> Result<CreatedProject> {
     let result: CreateProject = client
-        .mutate(CreateProjectVariables { input })
+        .mutate(write)
         .await
         .map_err(|failure| failure.into_create_error("project"))?;
     let payload = result.project_create;
@@ -208,19 +257,21 @@ async fn submit(client: &LinearClient, input: ProjectCreateInput) -> Result<Crea
     }
 }
 
+/// Sends the approved link of the new `project`, whose hooks saw it as the
+/// project with ID `chosen`; a project Linear gave another ID is not linked.
 async fn link(
     client: &LinearClient,
     project: &CreatedProject,
-    initiative_id: String,
+    chosen: &str,
+    write: Prepared<AddProjectToInitiative>,
 ) -> Result<()> {
-    let result: AddProjectToInitiative = client
-        .mutate(LinkVariables {
-            input: InitiativeLinkInput {
-                initiative_id,
-                project_id: project.id.inner().to_owned(),
-            },
-        })
-        .await?;
+    let created = project.id.inner();
+    if !created.eq_ignore_ascii_case(chosen) {
+        return Err(Error::new(format!(
+            "Linear created the project as {created}, not as the ID {chosen} its link was checked for, so it was not linked"
+        )));
+    }
+    let result: AddProjectToInitiative = client.mutate(write).await?;
     if result.initiative_to_project_create.success {
         Ok(())
     } else {

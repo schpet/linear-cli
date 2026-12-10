@@ -15,28 +15,182 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-pub use protocol::schema;
-pub use run::{check_skips, preflight, prepare};
+pub use protocol::{Covered, FileUploadInput, schema};
+pub use run::{Approval, Batch, Pending, preflight, prepare};
 
-/// A write a hook can be declared `on`.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+/// A write a hook can be declared `on`: one per kind of change `linear`
+/// sends to Linear, named `<entity>.<change>` after the CLI's noun for what
+/// changes.
+///
+/// The declaration order is the order of a hook's `on`, which its trust
+/// digest hashes: `issue.create`, `issue.update` and `comment.create` keep
+/// their relative order.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Op {
     #[serde(rename = "issue.create")]
     IssueCreate,
     #[serde(rename = "issue.update")]
     IssueUpdate,
+    #[serde(rename = "issue.archive")]
+    IssueArchive,
+    #[serde(rename = "issue.unarchive")]
+    IssueUnarchive,
+    #[serde(rename = "issue.delete")]
+    IssueDelete,
     #[serde(rename = "comment.create")]
     CommentCreate,
+    #[serde(rename = "comment.update")]
+    CommentUpdate,
+    #[serde(rename = "comment.delete")]
+    CommentDelete,
+    #[serde(rename = "comment.resolve")]
+    CommentResolve,
+    #[serde(rename = "comment.unresolve")]
+    CommentUnresolve,
+    #[serde(rename = "issue-relation.create")]
+    IssueRelationCreate,
+    #[serde(rename = "issue-relation.delete")]
+    IssueRelationDelete,
+    #[serde(rename = "attachment.create")]
+    AttachmentCreate,
+    #[serde(rename = "attachment.link")]
+    AttachmentLink,
+    #[serde(rename = "file.upload")]
+    FileUpload,
+    #[serde(rename = "document.create")]
+    DocumentCreate,
+    #[serde(rename = "document.update")]
+    DocumentUpdate,
+    #[serde(rename = "document.delete")]
+    DocumentDelete,
+    #[serde(rename = "project.create")]
+    ProjectCreate,
+    #[serde(rename = "project.update")]
+    ProjectUpdate,
+    #[serde(rename = "project.delete")]
+    ProjectDelete,
+    #[serde(rename = "project-update.create")]
+    ProjectUpdateCreate,
+    #[serde(rename = "project-update.update")]
+    ProjectUpdateUpdate,
+    #[serde(rename = "milestone.create")]
+    MilestoneCreate,
+    #[serde(rename = "milestone.update")]
+    MilestoneUpdate,
+    #[serde(rename = "milestone.delete")]
+    MilestoneDelete,
+    #[serde(rename = "initiative.create")]
+    InitiativeCreate,
+    #[serde(rename = "initiative.update")]
+    InitiativeUpdate,
+    #[serde(rename = "initiative.archive")]
+    InitiativeArchive,
+    #[serde(rename = "initiative.unarchive")]
+    InitiativeUnarchive,
+    #[serde(rename = "initiative.delete")]
+    InitiativeDelete,
+    #[serde(rename = "initiative-project.create")]
+    InitiativeProjectCreate,
+    #[serde(rename = "initiative-project.delete")]
+    InitiativeProjectDelete,
+    #[serde(rename = "initiative-update.create")]
+    InitiativeUpdateCreate,
+    #[serde(rename = "initiative-update.update")]
+    InitiativeUpdateUpdate,
+    #[serde(rename = "label.create")]
+    LabelCreate,
+    #[serde(rename = "label.delete")]
+    LabelDelete,
+    #[serde(rename = "team.create")]
+    TeamCreate,
+    #[serde(rename = "team.delete")]
+    TeamDelete,
 }
 
 impl Op {
-    pub const ALL: [Self; 3] = [Self::IssueCreate, Self::IssueUpdate, Self::CommentCreate];
+    pub const ALL: [Self; 39] = [
+        Self::IssueCreate,
+        Self::IssueUpdate,
+        Self::IssueArchive,
+        Self::IssueUnarchive,
+        Self::IssueDelete,
+        Self::CommentCreate,
+        Self::CommentUpdate,
+        Self::CommentDelete,
+        Self::CommentResolve,
+        Self::CommentUnresolve,
+        Self::IssueRelationCreate,
+        Self::IssueRelationDelete,
+        Self::AttachmentCreate,
+        Self::AttachmentLink,
+        Self::FileUpload,
+        Self::DocumentCreate,
+        Self::DocumentUpdate,
+        Self::DocumentDelete,
+        Self::ProjectCreate,
+        Self::ProjectUpdate,
+        Self::ProjectDelete,
+        Self::ProjectUpdateCreate,
+        Self::ProjectUpdateUpdate,
+        Self::MilestoneCreate,
+        Self::MilestoneUpdate,
+        Self::MilestoneDelete,
+        Self::InitiativeCreate,
+        Self::InitiativeUpdate,
+        Self::InitiativeArchive,
+        Self::InitiativeUnarchive,
+        Self::InitiativeDelete,
+        Self::InitiativeProjectCreate,
+        Self::InitiativeProjectDelete,
+        Self::InitiativeUpdateCreate,
+        Self::InitiativeUpdateUpdate,
+        Self::LabelCreate,
+        Self::LabelDelete,
+        Self::TeamCreate,
+        Self::TeamDelete,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::IssueCreate => "issue.create",
             Self::IssueUpdate => "issue.update",
+            Self::IssueArchive => "issue.archive",
+            Self::IssueUnarchive => "issue.unarchive",
+            Self::IssueDelete => "issue.delete",
             Self::CommentCreate => "comment.create",
+            Self::CommentUpdate => "comment.update",
+            Self::CommentDelete => "comment.delete",
+            Self::CommentResolve => "comment.resolve",
+            Self::CommentUnresolve => "comment.unresolve",
+            Self::IssueRelationCreate => "issue-relation.create",
+            Self::IssueRelationDelete => "issue-relation.delete",
+            Self::AttachmentCreate => "attachment.create",
+            Self::AttachmentLink => "attachment.link",
+            Self::FileUpload => "file.upload",
+            Self::DocumentCreate => "document.create",
+            Self::DocumentUpdate => "document.update",
+            Self::DocumentDelete => "document.delete",
+            Self::ProjectCreate => "project.create",
+            Self::ProjectUpdate => "project.update",
+            Self::ProjectDelete => "project.delete",
+            Self::ProjectUpdateCreate => "project-update.create",
+            Self::ProjectUpdateUpdate => "project-update.update",
+            Self::MilestoneCreate => "milestone.create",
+            Self::MilestoneUpdate => "milestone.update",
+            Self::MilestoneDelete => "milestone.delete",
+            Self::InitiativeCreate => "initiative.create",
+            Self::InitiativeUpdate => "initiative.update",
+            Self::InitiativeArchive => "initiative.archive",
+            Self::InitiativeUnarchive => "initiative.unarchive",
+            Self::InitiativeDelete => "initiative.delete",
+            Self::InitiativeProjectCreate => "initiative-project.create",
+            Self::InitiativeProjectDelete => "initiative-project.delete",
+            Self::InitiativeUpdateCreate => "initiative-update.create",
+            Self::InitiativeUpdateUpdate => "initiative-update.update",
+            Self::LabelCreate => "label.create",
+            Self::LabelDelete => "label.delete",
+            Self::TeamCreate => "team.create",
+            Self::TeamDelete => "team.delete",
         }
     }
 
@@ -105,14 +259,28 @@ impl Hook {
     }
 }
 
-/// A write that has passed its hooks, ready to send. Only this module
-/// makes one, so a sender that takes it cannot skip them.
-#[derive(Debug)]
-pub struct Prepared<V>(V);
+/// A write that has passed its hooks, ready to send: what
+/// [`crate::client::LinearClient::mutate`] takes. Only this module makes
+/// one, once every write of the command passed, so a write cannot skip its
+/// hooks or be sent by `--dry-run`.
+pub struct Prepared<M: Covered>(M::Variables);
 
-impl<V> Prepared<V> {
-    pub fn into_inner(self) -> V {
+impl<M: Covered> Prepared<M> {
+    pub fn into_inner(self) -> M::Variables {
         self.0
+    }
+
+    pub fn variables(&self) -> &M::Variables {
+        &self.0
+    }
+}
+
+impl<M: Covered> std::fmt::Debug for Prepared<M>
+where
+    M::Variables: std::fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Prepared").field(&self.0).finish()
     }
 }
 

@@ -1,7 +1,7 @@
 //! The `milestone` command group.
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear, assert_json, nodes};
+use crate::support::{Cli, MockLinear, assert_json, hooks, nodes};
 
 const PROJECT_ID: &str = "3b9a5c7e-1d2f-4a6b-8c9d-0e1f2a3b4c5d";
 const MILESTONE_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -638,4 +638,61 @@ fn view_tty_ends_with_its_project_url() {
         .ends_with_footer(
             "View this project on Linear: https://linear.app/acme/project/mobile-app-abc123def456",
         );
+}
+
+#[test]
+fn create_update_and_delete_dry_runs_print_the_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "milestone",
+                "create",
+                "--project",
+                PROJECT_ID,
+                "--name",
+                "Launch",
+                "--target-date",
+                "2026-10-31",
+            ]
+        ),
+        [
+            json!({ "v": 1, "op": "milestone.create", "workspace": null, "input": {
+            "projectId": PROJECT_ID, "name": "Launch", "targetDate": "2026-10-31"
+        } })
+        ]
+    );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["milestone", "update", MILESTONE_ID, "--name", "Beta"]
+        ),
+        [
+            json!({ "v": 1, "op": "milestone.update", "workspace": null, "id": MILESTONE_ID,
+                 "input": { "name": "Beta" } })
+        ]
+    );
+    // No --yes: a dry run asks nothing.
+    api.on("GetMilestoneName", milestone_name());
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["milestone", "delete", MILESTONE_ID]),
+        [
+            json!({ "v": 1, "op": "milestone.delete", "workspace": null, "id": MILESTONE_ID,
+                 "input": {} })
+        ]
+    );
+}
+
+#[test]
+fn a_refusing_check_stops_a_milestone_write() {
+    let api = MockLinear::start();
+    let cli = hooks::refusing(Cli::for_api(&api), &["milestone.update"]);
+    cli.run(&["milestone", "update", MILESTONE_ID, "--name", "Beta"])
+        .refused()
+        .stderr_has("gate: Not today");
+    assert!(api.requests().is_empty());
 }

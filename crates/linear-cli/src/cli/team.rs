@@ -49,6 +49,8 @@ pub struct TeamCreate {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -61,6 +63,8 @@ pub struct TeamDelete {
     pub move_issues: Option<String>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]

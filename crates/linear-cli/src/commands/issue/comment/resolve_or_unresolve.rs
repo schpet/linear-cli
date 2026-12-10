@@ -3,7 +3,7 @@
 //! top-level comment, and nothing is asked before changing it.
 use std::collections::HashSet;
 
-use crate::cli::BulkArgs;
+use crate::cli::{BulkArgs, HookArgs};
 use crate::client::LinearClient;
 use crate::commands::bulk::{self, BulkInput, BulkResult, Found, Skipped, Verb};
 use crate::commands::outcome;
@@ -13,8 +13,8 @@ use crate::graphql::operations::comment::{
     CommentForResolution, GetCommentForResolution, GetCommentVariables, ResolveComment,
     ResolveCommentVariables, UnresolveComment,
 };
+use crate::hook::{self, Approval, Batch, Op, Prepared};
 use crate::platform::terminal_text::single_line;
-use crate::refs::{is_linear_uuid, reject_comment_url, reject_linear_url};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -60,14 +60,21 @@ pub struct Request<'a> {
     /// `--with`: the reply that resolved the thread.
     pub with: Option<&'a str>,
     pub bulk: &'a BulkArgs,
+    pub hook: &'a HookArgs,
 }
 
 pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
+    // A thread already in the state asked for proposes no write.
+    let op = match mode {
+        Mode::Resolve => Op::CommentResolve,
+        Mode::Unresolve => Op::CommentUnresolve,
+    };
+    hook::preflight(ctx, request.hook, &[], &[op])?;
     let (ids, with) = collect(mode, request)?;
     match ids.as_slice() {
-        [id] => single(ctx, mode, id, with.as_deref())
+        [id] => single(ctx, mode, id, with.as_deref(), request.hook)
             .context(format!("Failed to {} comment thread", mode.verb().present)),
-        _ => several(ctx, mode, ids),
+        _ => several(ctx, mode, ids, request.hook),
     }
 }
 
@@ -104,20 +111,13 @@ fn collect(mode: Mode, request: &Request<'_>) -> Result<(Vec<String>, Option<Str
     Ok((ids, with))
 }
 
-/// A comment's UUID as Linear spells it, in lowercase. Comment links carry
-/// only part of the ID, so they and anything else that is not a UUID are
-/// refused.
+/// A comment's UUID as Linear spells it, in lowercase. The arguments were
+/// checked as they were parsed; IDs read with --bulk-file or --bulk-stdin
+/// are checked here, with the same explanation.
 fn comment_id(input: &str) -> Result<String> {
-    reject_comment_url(input)?;
-    reject_linear_url(input, "a comment UUID")?;
-    if !is_linear_uuid(input) {
-        return Err(
-            Error::invalid(format!("Not a comment UUID: {input}")).with_hint(
-                "Pass the comment's full UUID, from `linear issue comment list <issue> --json`.",
-            ),
-        );
-    }
-    Ok(input.to_ascii_lowercase())
+    crate::cli::values::comment_id(input)
+        .map(|id| id.to_ascii_lowercase())
+        .map_err(|why| Error::invalid(format!("Invalid comment ID \"{input}\": {why}")))
 }
 
 /// A top-level comment on an issue, and its thread's state.
@@ -200,18 +200,66 @@ fn check_reply(id: &str, reply: &CommentForResolution, thread: &Thread) -> Resul
     }
 }
 
-/// Resolves or reopens thread `id` once, and checks that Linear did.
-async fn change(client: &LinearClient, mode: Mode, id: &str, with: Option<&str>) -> Result<()> {
-    let sent = match mode {
-        Mode::Resolve => client
-            .mutate(ResolveCommentVariables {
-                id: id.to_owned(),
-                resolving_comment_id: with.map(str::to_owned),
-            })
+/// The change of one thread, through its hooks and waiting for the rest of
+/// the command's.
+enum Pending {
+    Resolve(hook::Pending<ResolveComment>),
+    Unresolve(hook::Pending<UnresolveComment>),
+}
+
+/// The change of one thread, approved.
+enum Write {
+    Resolve(Prepared<ResolveComment>),
+    Unresolve(Prepared<UnresolveComment>),
+}
+
+impl Pending {
+    /// Runs the hooks on `mode`'s change of thread `id`, with `with` as its
+    /// resolving reply.
+    fn add(batch: &mut Batch<'_>, mode: Mode, id: &str, with: Option<&str>) -> Result<Self> {
+        Ok(match mode {
+            Mode::Resolve => {
+                Self::Resolve(batch.add::<ResolveComment>(ResolveCommentVariables {
+                    id: id.to_owned(),
+                    resolving_comment_id: with.map(str::to_owned),
+                })?)
+            }
+            Mode::Unresolve => Self::Unresolve(
+                batch.add::<UnresolveComment>(GetCommentVariables { id: id.to_owned() })?,
+            ),
+        })
+    }
+
+    fn approve(self, approval: &Approval) -> Write {
+        match self {
+            Self::Resolve(pending) => Write::Resolve(pending.approve(approval)),
+            Self::Unresolve(pending) => Write::Unresolve(pending.approve(approval)),
+        }
+    }
+}
+
+/// Resolves or reopens a thread once, as `write` says, and checks that
+/// Linear did.
+async fn change(client: &LinearClient, write: Write) -> Result<()> {
+    let (mode, id, with) = match &write {
+        Write::Resolve(write) => {
+            let variables = write.variables();
+            (
+                Mode::Resolve,
+                variables.id.clone(),
+                variables.resolving_comment_id.clone(),
+            )
+        }
+        Write::Unresolve(write) => (Mode::Unresolve, write.variables().id.clone(), None),
+    };
+    let (id, with) = (id.as_str(), with.as_deref());
+    let sent = match write {
+        Write::Resolve(write) => client
+            .mutate(write)
             .await
             .map(|data: ResolveComment| data.comment_resolve),
-        Mode::Unresolve => client
-            .mutate(GetCommentVariables { id: id.to_owned() })
+        Write::Unresolve(write) => client
+            .mutate(write)
             .await
             .map(|data: UnresolveComment| data.comment_unresolve),
     };
@@ -246,7 +294,7 @@ async fn change(client: &LinearClient, mode: Mode, id: &str, with: Option<&str>)
     }
 }
 
-fn single(ctx: &Ctx, mode: Mode, id: &str, with: Option<&str>) -> Result<()> {
+fn single(ctx: &Ctx, mode: Mode, id: &str, with: Option<&str>, hook: &HookArgs) -> Result<()> {
     let client = ctx.client()?;
     let (comment, reply) = ctx.spin(true, async {
         tokio::try_join!(fetch(client, id), async {
@@ -261,13 +309,22 @@ fn single(ctx: &Ctx, mode: Mode, id: &str, with: Option<&str>) -> Result<()> {
         check_reply(with, reply, &thread)?;
     }
     if thread.unchanged(mode, with) {
-        return ctx.print(format!(
-            "Comment thread {} is already {}.\n",
-            thread.name(),
-            mode.state()
-        ));
+        return outcome::unchanged(
+            ctx,
+            hook.dry_run,
+            &format!(
+                "Comment thread {} is already {}.\n",
+                thread.name(),
+                mode.state()
+            ),
+        );
     }
-    ctx.spin(true, change(client, mode, id, with))?;
+    let mut batch = Batch::new(ctx, hook)?;
+    let pending = Pending::add(&mut batch, mode, id, with)?;
+    let Some(approval) = batch.finish()? else {
+        return Ok(());
+    };
+    ctx.spin(true, change(client, pending.approve(&approval)))?;
     ctx.print(outcome::done(
         mode.done(),
         "comment thread",
@@ -276,7 +333,7 @@ fn single(ctx: &Ctx, mode: Mode, id: &str, with: Option<&str>) -> Result<()> {
     ))
 }
 
-fn several(ctx: &Ctx, mode: Mode, ids: Vec<String>) -> Result<()> {
+fn several(ctx: &Ctx, mode: Mode, ids: Vec<String>, hook: &HookArgs) -> Result<()> {
     let client = ctx.client()?;
     let verb = mode.verb();
     let (found, missing) = bulk::look_up(ctx, ids, |id| look_up_item(client, mode, id));
@@ -284,7 +341,30 @@ fn several(ctx: &Ctx, mode: Mode, ids: Vec<String>) -> Result<()> {
     if found.is_empty() {
         return Err(bulk::none_found(&missing, "comment threads"));
     }
-    let mut results = bulk::run(ctx, found, |found| apply_item(client, mode, found))?;
+    // A thread already as the mode leaves it proposes no write, so no hook
+    // runs for it.
+    let Some((items, approval)) = bulk::prepare(
+        ctx,
+        hook,
+        found,
+        &missing,
+        "comment thread",
+        |batch, thread| {
+            (!thread.unchanged(mode, None))
+                .then(|| Pending::add(batch, mode, &thread.id, None))
+                .transpose()
+        },
+    )?
+    else {
+        return Ok(());
+    };
+    let items: Vec<_> = items
+        .into_iter()
+        .map(|(found, pending)| (found, pending.map(|pending| pending.approve(&approval))))
+        .collect();
+    let mut results = bulk::run(ctx, items, |(found, write)| {
+        apply_item(client, found, write)
+    })?;
     results.extend(missing.into_iter().map(BulkResult::from));
     bulk::report(ctx, &results, "comment thread", verb)
 }
@@ -314,12 +394,16 @@ async fn look_up_item(
     }
 }
 
-/// Resolves or reopens one looked-up thread; one already in that state is
-/// left as it is and succeeds.
-async fn apply_item(client: &LinearClient, mode: Mode, found: Found<Thread>) -> BulkResult {
-    if found.item.unchanged(mode, None) {
-        return found.result(Ok(()));
-    }
-    let outcome = change(client, mode, &found.item.id, None).await;
+/// Resolves or reopens one looked-up thread; one already in that state has
+/// no write, and succeeds as it is.
+async fn apply_item(
+    client: &LinearClient,
+    found: Found<Thread>,
+    write: Option<Write>,
+) -> BulkResult {
+    let outcome = match write {
+        Some(write) => change(client, write).await,
+        None => Ok(()),
+    };
     found.result(outcome)
 }

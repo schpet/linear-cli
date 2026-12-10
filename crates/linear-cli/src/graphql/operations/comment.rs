@@ -161,8 +161,12 @@ pub struct ExistingComment {
     pub body: Option<String>,
 }
 
-#[derive(cynic::InputObject, Clone, Debug, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "CommentUpdateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The comment's new Markdown body."
+)]
 pub struct CommentUpdateInput {
     pub body: String,
 }

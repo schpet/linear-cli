@@ -6,7 +6,8 @@ use crate::commands::outcome;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::common::IdVariables;
-use crate::graphql::operations::document::{DeleteDocument, DocumentDetails, GetDocumentForDelete};
+use crate::graphql::operations::document::DeleteDocument;
+use crate::hook::{Op, Prepared};
 use crate::refs;
 
 pub fn run(ctx: &Ctx, args: &DocumentDelete) -> Result<()> {
@@ -14,7 +15,8 @@ pub fn run(ctx: &Ctx, args: &DocumentDelete) -> Result<()> {
 }
 
 fn delete(ctx: &Ctx, args: &DocumentDelete) -> Result<()> {
-    if !args.confirm.yes {
+    crate::hook::preflight(ctx, &args.hook, &[Op::DocumentDelete], &[])?;
+    if !args.confirm.yes && !args.hook.dry_run {
         ctx.require_tty("for confirmation", "--yes")?;
     }
     let input = BulkInput::from(&args.bulk);
@@ -27,15 +29,21 @@ fn delete(ctx: &Ctx, args: &DocumentDelete) -> Result<()> {
     let id = super::common::reference(ctx, original)?;
     let client = ctx.client()?;
     let document = ctx.spin(true, async {
-        details(client, &id)
+        super::common::details(client, &id)
             .await?
             .ok_or_else(|| Error::not_found("Document", original))
     })?;
     let question = format!("Delete document \"{}\"?", document.title);
-    if !args.confirm.yes && !ctx.confirm(&question, "--yes")? {
+    if !args.confirm.yes && !args.hook.dry_run && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
-    ctx.spin(true, submit(client, document.id.inner()))?;
+    let variables = IdVariables {
+        id: document.id.inner().to_owned(),
+    };
+    let Some(write) = crate::hook::prepare::<DeleteDocument>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    ctx.spin(true, submit(client, write))?;
     ctx.print(outcome::done("Deleted", "document", &document.title, None))
 }
 
@@ -65,11 +73,22 @@ fn delete_bulk(ctx: &Ctx, args: &DocumentDelete, input: &BulkInput<'_>) -> Resul
         return Err(bulk::none_found(&missing, "documents"));
     }
     let question = format!("Delete {}?", bulk::count(found.len(), "document"));
-    if !args.confirm.yes && !ctx.confirm(&question, "--yes")? {
+    if !args.confirm.yes && !args.hook.dry_run && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
-    let mut results = bulk::run(ctx, found, |found| async move {
-        let outcome = submit(client, &found.item).await;
+    let Some((items, approval)) =
+        bulk::prepare(ctx, &args.hook, found, &missing, "document", |batch, id| {
+            batch.add::<DeleteDocument>(IdVariables { id: id.clone() })
+        })?
+    else {
+        return Ok(());
+    };
+    let items: Vec<_> = items
+        .into_iter()
+        .map(|(found, pending)| (found, pending.approve(&approval)))
+        .collect();
+    let mut results = bulk::run(ctx, items, |(found, write)| async move {
+        let outcome = submit(client, write).await;
         found.result(outcome)
     })?;
     results.extend(missing.into_iter().map(BulkResult::from));
@@ -82,7 +101,7 @@ async fn look_up_item(
     original: String,
     id: Result<String>,
 ) -> std::result::Result<Found<String>, Skipped> {
-    let document = async { details(client, &id?).await }.await;
+    let document = async { super::common::details(client, &id?).await }.await;
     match document {
         Ok(Some(document)) => Ok(Found {
             original,
@@ -94,16 +113,8 @@ async fn look_up_item(
     }
 }
 
-async fn details(client: &LinearClient, id: &str) -> Result<Option<DocumentDetails>> {
-    let data: GetDocumentForDelete = client
-        .query(IdVariables { id: id.to_owned() })
-        .await
-        .map_err(|failure| super::common::not_found(failure, id))?;
-    Ok(data.document)
-}
-
-async fn submit(client: &LinearClient, id: &str) -> Result<()> {
-    let data: DeleteDocument = client.mutate(IdVariables { id: id.to_owned() }).await?;
+async fn submit(client: &LinearClient, write: Prepared<DeleteDocument>) -> Result<()> {
+    let data: DeleteDocument = client.mutate(write).await?;
     if !data.document_delete.success {
         return Err(Error::new("Linear did not delete the document"));
     }

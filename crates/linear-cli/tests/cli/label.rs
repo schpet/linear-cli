@@ -1,7 +1,7 @@
 //! The `label` command group.
 use serde_json::{Value, json};
 
-use crate::support::{Cli, MockLinear};
+use crate::support::{Cli, MockLinear, hooks};
 use crate::team::{resolve_vars, resolved};
 
 const ENG_ID: &str = "team-eng-id";
@@ -339,4 +339,52 @@ fn create_rejects_a_bad_color_before_any_request() {
     Cli::for_api(&api)
         .run(&["label", "create", "-n", "Bug", "-c", "red"])
         .usage_error();
+}
+
+#[test]
+fn create_and_delete_dry_runs_print_the_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    api.on("ResolveTeam", resolved(ENG_ID, "ENG", "Engineering"));
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["label", "create", "-n", "Bug", "-c", "#ABCDEF", "-t", "eng"]
+        ),
+        [
+            json!({ "v": 1, "op": "label.create", "workspace": null, "input": {
+            "name": "Bug", "color": "#ABCDEF", "teamId": ENG_ID
+        } })
+        ]
+    );
+    // No --yes: a dry run asks nothing.
+    api.on(
+        "GetLabelById",
+        json!({ "issueLabel": label(LABEL_UUID, "Bug", eng()) }),
+    );
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["label", "delete", LABEL_UUID]),
+        [
+            json!({ "v": 1, "op": "label.delete", "workspace": null, "id": LABEL_UUID,
+                 "input": {} })
+        ]
+    );
+}
+
+#[test]
+fn a_refusing_check_stops_a_label_write() {
+    let api = MockLinear::start();
+    let cli = hooks::refusing(Cli::for_api(&api), &["label.create", "label.delete"]);
+    cli.run(&["label", "create", "-n", "Bug"])
+        .refused()
+        .stderr_has("gate: Not today");
+    api.on(
+        "GetLabelById",
+        json!({ "issueLabel": label(LABEL_UUID, "Bug", eng()) }),
+    );
+    cli.run(&["label", "delete", LABEL_UUID, "--yes"])
+        .refused()
+        .stderr_has("gate: Not today");
+    hooks::assert_no_writes(&api);
 }

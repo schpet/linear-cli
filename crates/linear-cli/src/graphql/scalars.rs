@@ -197,6 +197,42 @@ impl fmt::Display for Float {
 
 cynic::impl_scalar!(Float, schema::Float);
 
+impl schemars::JsonSchema for Float {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Float".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "number" })
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+}
+
+/// A plain string in the hook schema for a Linear enum, its current values
+/// listed in the description: an `enum` keyword would make a hook that
+/// validates its stdin fail when Linear adds a value.
+macro_rules! open_enum_schema {
+    ($type:ty, $values:literal) => {
+        impl schemars::JsonSchema for $type {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($type).into()
+            }
+
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({ "type": "string", "description": concat!("One of ", $values, ", or a value Linear adds later") })
+            }
+
+            fn inline_schema() -> bool {
+                true
+            }
+        }
+    };
+}
+pub(crate) use open_enum_schema;
+
 #[cfg(test)]
 mod tests {
     use super::{DateTime, Json, JsonObject, TimelessDate};

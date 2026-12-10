@@ -13,14 +13,18 @@ use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::edit::Edit;
 use crate::graphql::operations::common::IdVariables;
+use crate::graphql::operations::initiative::{
+    AddProjectToInitiative, AddVariables, InitiativeToProjectCreateInput,
+    RemoveProjectFromInitiative,
+};
 use crate::graphql::operations::project::{
-    AddProjectToInitiative, GetProjectInitiativeLinksForUpdate, GetProjectLabelsForUpdate,
-    GetProjectTeamsForUpdate, InitiativeLinkInput, LinkVariables, PageVariables, ProjectLabel,
-    ProjectUpdateInput, RemoveProjectFromInitiative, UpdateProject, UpdateProjectVariables,
+    GetProjectInitiativeLinksForUpdate, GetProjectLabelsForUpdate, GetProjectTeamsForUpdate,
+    PageVariables, ProjectLabel, ProjectUpdateInput, UpdateProject, UpdateProjectVariables,
 };
 use crate::graphql::operations::team::TeamRef;
 use crate::graphql::pagination::{self, Page};
 use crate::graphql::scalars::TimelessDate;
+use crate::hook::{Approval, Batch, Op, Pending, Prepared};
 use crate::refs::{
     self, initiative::InitiativeReference, project::ProjectReference, team::TeamReference,
 };
@@ -50,6 +54,25 @@ impl<T> SetChange<T> {
 
     fn is_keep(&self) -> bool {
         matches!(self, Self::Keep)
+    }
+
+    /// Whether the change may add a member: replacing may add any, editing
+    /// only when it lists some to add.
+    fn may_add(&self) -> bool {
+        match self {
+            Self::Keep => false,
+            Self::Replace(_) => true,
+            Self::Edit { add, .. } => !add.is_empty(),
+        }
+    }
+
+    /// Whether the change may remove a member, as [`Self::may_add`].
+    fn may_remove(&self) -> bool {
+        match self {
+            Self::Keep => false,
+            Self::Replace(_) => true,
+            Self::Edit { remove, .. } => !remove.is_empty(),
+        }
     }
 }
 
@@ -95,6 +118,20 @@ fn update(ctx: &Ctx, args: &ProjectUpdate) -> Result<()> {
             "Pass at least one field to change, like --name, --status, --lead, or --add-team.",
         ));
     }
+    // Team and label changes are sent as fields of the update. The link
+    // changes depend on the project's current initiatives.
+    let updates = changes_fields || !teams.is_keep() || !labels.is_keep();
+    let certain: &[Op] = if updates { &[Op::ProjectUpdate] } else { &[] };
+    // A link is created or deleted only when the flags ask for it and the
+    // project's current links need it.
+    let conditional: Vec<Op> = [
+        (initiatives.may_add(), Op::InitiativeProjectCreate),
+        (initiatives.may_remove(), Op::InitiativeProjectDelete),
+    ]
+    .into_iter()
+    .filter_map(|(possible, op)| possible.then_some(op))
+    .collect();
+    crate::hook::preflight(ctx, &args.hook, certain, &conditional)?;
     common::plain_references(
         args.label
             .iter()
@@ -104,10 +141,23 @@ fn update(ctx: &Ctx, args: &ProjectUpdate) -> Result<()> {
     )?;
     let original = &args.project_id;
     let reference = ProjectReference::parse(original, &scope)?;
+    // An empty file changes nothing, so it would propose an update with no
+    // fields: refuse it rather than send one.
+    let description = common::description(fields)?;
+    let content = common::content(fields)?;
+    for (file, text, flag) in [
+        (&fields.description_file, &description, "--description-file"),
+        (&fields.content_file, &content, "--content-file"),
+    ] {
+        if let (Some(file), None) = (file, text) {
+            return Err(Error::invalid(format!("{flag} {file} is empty"))
+                .with_hint(format!("Put the text in the file, or leave out {flag}.")));
+        }
+    }
     let mut input = ProjectUpdateInput {
         name: Edit::set_or_unchanged(fields.name.clone()),
-        description: Edit::set_or_unchanged(common::description(fields)?),
-        content: Edit::set_or_unchanged(common::content(fields)?),
+        description: Edit::set_or_unchanged(description),
+        content: Edit::set_or_unchanged(content),
         start_date: if args.clear_start_date {
             Edit::Clear
         } else {
@@ -122,7 +172,7 @@ fn update(ctx: &Ctx, args: &ProjectUpdate) -> Result<()> {
         ..Default::default()
     };
     let client = ctx.client()?;
-    let shown = ctx.spin(true, async {
+    let (id, input, changes, linked) = ctx.spin(true, async {
         let id = refs::project::resolve(client, &reference).await?;
         if let Some(status) = fields.status {
             input.status_id = Edit::Set(common::status_id(client, status).await?);
@@ -135,13 +185,47 @@ fn update(ctx: &Ctx, args: &ProjectUpdate) -> Result<()> {
         input.team_ids = team_ids(client, &id, &teams).await?;
         input.label_ids = label_ids(client, &id, &labels).await?;
         let (changes, linked) = initiative_changes(client, &id, &initiatives).await?;
-        let updated = changes_fields || input.team_ids.is_some() || input.label_ids.is_some();
-        let shown = if updated {
-            submit(client, &id, input).await?
-        } else {
-            linked
+        Ok::<_, Error>((id, input, changes, linked))
+    })?;
+    let updated = changes_fields || input.team_ids.is_some() || input.label_ids.is_some();
+    // The field update, then each link change, pass their hooks before any
+    // is sent.
+    let mut batch = Batch::new(ctx, &args.hook)?;
+    let update = if updated {
+        let variables = UpdateProjectVariables {
+            id: id.clone(),
+            input,
         };
-        apply(client, &id, &changes, updated).await?;
+        Some(batch.add::<UpdateProject>(variables)?)
+    } else {
+        None
+    };
+    let links = changes
+        .iter()
+        .map(|change| PendingLink::add(&mut batch, &id, change))
+        .collect::<Result<Vec<_>>>()?;
+    let nothing = update.is_none() && links.is_empty();
+    let Some(approval) = batch.finish()? else {
+        if nothing {
+            outcome::unchanged(
+                ctx,
+                true,
+                &format!("Project {original} already has the initiatives given"),
+            )?;
+        }
+        return Ok(());
+    };
+    let update = update.map(|pending| pending.approve(&approval));
+    let links: Vec<_> = links
+        .into_iter()
+        .map(|pending| pending.approve(&approval))
+        .collect();
+    let shown = ctx.spin(true, async {
+        let shown = match update {
+            Some(write) => submit(client, write).await?,
+            None => linked,
+        };
+        apply(client, &changes, links, updated).await?;
         Ok::<_, Error>(shown)
     })?;
     ctx.print(match shown {
@@ -397,17 +481,8 @@ fn dedupe<T>(items: &mut Vec<T>, key: impl Fn(&T) -> String) {
     items.retain(|item| seen.insert(key(item)));
 }
 
-async fn submit(
-    client: &LinearClient,
-    id: &str,
-    input: ProjectUpdateInput,
-) -> Result<Option<Shown>> {
-    let result: UpdateProject = client
-        .mutate(UpdateProjectVariables {
-            id: id.to_owned(),
-            input,
-        })
-        .await?;
+async fn submit(client: &LinearClient, write: Prepared<UpdateProject>) -> Result<Option<Shown>> {
+    let result: UpdateProject = client.mutate(write).await?;
     let payload = result.project_update;
     if !payload.success {
         return Err(Error::new("Linear did not update the project"));
@@ -418,29 +493,66 @@ async fn submit(
     }))
 }
 
-/// Makes the link changes one at a time. A failure reports what was and was
-/// not applied, since earlier changes are not rolled back.
-async fn apply(
-    client: &LinearClient,
-    project_id: &str,
-    changes: &[InitiativeChange],
-    updated_fields: bool,
-) -> Result<()> {
-    for (applied, change) in changes.iter().enumerate() {
-        let result = match change {
-            InitiativeChange::Add { initiative_id, .. } => client
-                .mutate::<AddProjectToInitiative, _>(LinkVariables {
-                    input: InitiativeLinkInput {
+/// The write of one link change, through its hooks and waiting for the
+/// rest of the command's.
+enum PendingLink {
+    Add(Pending<AddProjectToInitiative>),
+    Remove(Pending<RemoveProjectFromInitiative>),
+}
+
+/// The write of one link change, approved.
+enum LinkWrite {
+    Add(Prepared<AddProjectToInitiative>),
+    Remove(Prepared<RemoveProjectFromInitiative>),
+}
+
+impl PendingLink {
+    /// Runs the hooks on the write that makes `change` to project `project_id`.
+    fn add(batch: &mut Batch<'_>, project_id: &str, change: &InitiativeChange) -> Result<Self> {
+        Ok(match change {
+            InitiativeChange::Add { initiative_id, .. } => {
+                Self::Add(batch.add::<AddProjectToInitiative>(AddVariables {
+                    input: InitiativeToProjectCreateInput {
                         initiative_id: initiative_id.clone(),
                         project_id: project_id.to_owned(),
+                        sort_order: None,
                     },
-                })
+                })?)
+            }
+            InitiativeChange::Remove { link_id, .. } => {
+                Self::Remove(batch.add::<RemoveProjectFromInitiative>(IdVariables {
+                    id: link_id.clone(),
+                })?)
+            }
+        })
+    }
+
+    fn approve(self, approval: &Approval) -> LinkWrite {
+        match self {
+            Self::Add(pending) => LinkWrite::Add(pending.approve(approval)),
+            Self::Remove(pending) => LinkWrite::Remove(pending.approve(approval)),
+        }
+    }
+}
+
+/// Sends the approved `writes`, one per change of `changes`, one at a time.
+/// A failure reports what was and was not applied, since earlier changes
+/// are not rolled back.
+async fn apply(
+    client: &LinearClient,
+    changes: &[InitiativeChange],
+    writes: Vec<LinkWrite>,
+    updated_fields: bool,
+) -> Result<()> {
+    assert_eq!(changes.len(), writes.len(), "one write per link change");
+    for (applied, (change, write)) in changes.iter().zip(writes).enumerate() {
+        let result = match write {
+            LinkWrite::Add(write) => client
+                .mutate(write)
                 .await
                 .map(|data| data.initiative_to_project_create.success),
-            InitiativeChange::Remove { link_id, .. } => client
-                .mutate::<RemoveProjectFromInitiative, _>(IdVariables {
-                    id: link_id.clone(),
-                })
+            LinkWrite::Remove(write) => client
+                .mutate(write)
                 .await
                 .map(|data| data.initiative_to_project_delete.success),
         };

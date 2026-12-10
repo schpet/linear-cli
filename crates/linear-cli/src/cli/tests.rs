@@ -96,15 +96,17 @@ fn confirmed(cli: &Cli) -> bool {
 
 #[test]
 fn destructive_commands_take_yes_and_every_old_spelling() {
+    // Comment and milestone IDs must be UUIDs.
+    const UUID: &str = "00000000-0000-4000-8000-000000000001";
     let commands: [&[&str]; 15] = [
         &["auth", "logout", "acme"],
         &["issue", "archive", "ENG-1"],
         &["issue", "unarchive", "ENG-1"],
         &["issue", "delete", "ENG-1"],
-        &["issue", "comment", "delete", "c-1"],
+        &["issue", "comment", "delete", UUID],
         &["issue", "relation", "delete", "ENG-1", "blocks", "ENG-2"],
         &["label", "delete", "Bug"],
-        &["milestone", "delete", "m-1"],
+        &["milestone", "delete", UUID],
         &["project", "delete", "p-1"],
         &["team", "delete", "ENG"],
         &["initiative", "archive", "i-1"],

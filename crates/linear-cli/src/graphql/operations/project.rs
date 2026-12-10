@@ -2,8 +2,6 @@
 
 use serde::Serialize;
 
-use super::common::DeletePayload;
-use super::common::IdVariablesFields;
 use super::common::NameVariablesFields;
 use super::team::StringComparator;
 use super::team::TeamFilter;
@@ -451,58 +449,93 @@ pub struct PickerTeams {
     pub page_info: PageInfo,
 }
 
-#[derive(cynic::InputObject, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "ProjectCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The project the command proposes to create. `description` is a short plain-text summary and `content` the Markdown overview; an omitted field takes Linear's default. `id`, when present, is the UUID the command chose for the new project. References are Linear UUIDs."
+)]
 pub struct ProjectCreateInput {
+    /// The UUID the command chose for the new project, so a write that
+    /// links it can be checked before the project exists.
+    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     pub team_ids: Vec<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub lead_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub status_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub start_date: Option<TimelessDate>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub target_date: Option<TimelessDate>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i32>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<String>>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub member_ids: Option<Vec<String>>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub template_id: Option<String>,
 }
 
-#[derive(cynic::InputObject, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "ProjectUpdateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The project fields the command changes: a field set to null is cleared, an omitted one is left as it is. References are Linear UUIDs."
+)]
 pub struct ProjectUpdateInput {
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub name: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub description: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub content: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub status_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub lead_id: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub start_date: Edit<TimelessDate>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
     pub target_date: Edit<TimelessDate>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i32>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub team_ids: Option<Vec<String>>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub label_ids: Option<Vec<String>>,
 }
@@ -645,46 +678,6 @@ pub struct InitiativeNames {
 pub struct InitiativeName {
     pub id: cynic::Id,
     pub name: String,
-}
-
-#[derive(cynic::InputObject, Clone, Debug)]
-#[cynic(schema = "linear", graphql_type = "InitiativeToProjectCreateInput")]
-pub struct InitiativeLinkInput {
-    pub initiative_id: String,
-    pub project_id: String,
-}
-
-#[derive(cynic::QueryVariables, Clone, Debug)]
-pub struct LinkVariables {
-    pub input: InitiativeLinkInput,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(
-    schema = "linear",
-    graphql_type = "Mutation",
-    variables = "LinkVariables"
-)]
-pub struct AddProjectToInitiative {
-    #[arguments(input:$input)]
-    pub initiative_to_project_create: LinkCreated,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(
-    schema = "linear",
-    graphql_type = "Mutation",
-    variables = "IdVariables"
-)]
-pub struct RemoveProjectFromInitiative {
-    #[arguments(id:$id)]
-    pub initiative_to_project_delete: DeletePayload,
-}
-
-#[derive(cynic::QueryFragment, Debug)]
-#[cynic(schema = "linear", graphql_type = "InitiativeToProjectPayload")]
-pub struct LinkCreated {
-    pub success: bool,
 }
 
 #[derive(cynic::QueryFragment, Debug)]

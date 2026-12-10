@@ -125,12 +125,20 @@ pub enum ProjectHealthInput {
     OffTrack,
 }
 
-#[derive(cynic::InputObject, Clone, Debug)]
+crate::graphql::scalars::open_enum_schema!(ProjectHealthInput, "`onTrack`, `atRisk`, `offTrack`");
+
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "ProjectUpdateCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The project status update the command proposes to post: the project's UUID, the Markdown `body` and `health` when the command sends them."
+)]
 pub struct ProjectInput {
     pub project_id: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub health: Option<ProjectHealthInput>,
 }
@@ -184,12 +192,23 @@ pub enum InitiativeHealthInput {
     OffTrack,
 }
 
-#[derive(cynic::InputObject, Clone, Debug)]
+crate::graphql::scalars::open_enum_schema!(
+    InitiativeHealthInput,
+    "`onTrack`, `atRisk`, `offTrack`"
+);
+
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "InitiativeUpdateCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The initiative status update the command proposes to post: the initiative's UUID, the Markdown `body` and `health` when the command sends them."
+)]
 pub struct InitiativeInput {
     pub initiative_id: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub health: Option<InitiativeHealthInput>,
 }
@@ -233,11 +252,17 @@ pub struct InitiativeParent {
 
 /// The fields an edit of a project status update changes; an omitted one is
 /// left as it is.
-#[derive(cynic::InputObject, Clone, Debug)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "ProjectUpdateUpdateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The status update fields the command changes; an omitted field is left as it is."
+)]
 pub struct ProjectEditInput {
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub health: Option<ProjectHealthInput>,
 }
@@ -261,11 +286,17 @@ pub struct UpdateProjectUpdate {
 
 /// The fields an edit of an initiative status update changes; an omitted
 /// one is left as it is.
-#[derive(cynic::InputObject, Clone, Debug)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "InitiativeUpdateUpdateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The status update fields the command changes; an omitted field is left as it is."
+)]
 pub struct InitiativeEditInput {
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub health: Option<InitiativeHealthInput>,
 }

@@ -432,6 +432,11 @@ pub enum ApiRelationType {
     Similar,
 }
 
+crate::graphql::scalars::open_enum_schema!(
+    ApiRelationType,
+    "`blocks`, `duplicate`, `related`, `similar`"
+);
+
 impl ApiRelationType {
     pub fn spelling(self) -> &'static str {
         match self {
@@ -443,11 +448,16 @@ impl ApiRelationType {
     }
 }
 
-#[derive(cynic::InputObject, Clone, Debug, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "IssueRelationCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The relation the command proposes: `issueId` relates to `relatedIssueId` as `type`, both as Linear UUIDs."
+)]
 pub struct RelationInput {
     pub issue_id: String,
     pub related_issue_id: String,
+    #[schemars(rename = "type")]
     #[cynic(rename = "type")]
     pub relation_type: ApiRelationType,
 }

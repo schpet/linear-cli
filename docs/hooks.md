@@ -1,11 +1,11 @@
 # Pre-write hooks
 
-A pre-write hook is a program you write that `linear` runs before it sends an issue or comment to Linear: it can refuse the write, or rewrite a comment's body or a new issue's description.
+A pre-write hook is a program you write that `linear` runs before it sends a write to Linear: it can refuse the write or, where the write sends Markdown, such as a comment's body or a document's content, rewrite that text.
 
 ## Why use them
 
 - Team conventions hold before bad data lands: a missing estimate or a wrong label is caught on the command line, not in triage a week later.
-- People, scripts and AI agents follow the same rules, since every covered command runs the hooks, however it was called.
+- People, scripts and AI agents follow the same rules, since every command that writes to Linear runs the hooks, however it was called.
 - A refusal says how to fix the call. The hook's message is shown with the error, so an agent that has never seen your rules can read it and retry with the right flags.
 - You can preview a write: `--dry-run` runs the hooks and prints exactly what would be sent, without sending it.
 - Any language works. A hook is a program that reads JSON on stdin and exits 0 or 2, and a JSON Schema describes what it reads.
@@ -16,9 +16,9 @@ Hooks are guardrails on your machine, not enforcement: the web app, other client
 ## What you can do with them
 
 - Require a priority, an estimate and a type label on new issues in one team ([quick start](#quick-start)).
-- Credit AI-written comments and issues with a footer naming the agent and its session ([example](#example-credit-ai-written-comments-and-issues)).
+- Credit AI-written comments, issues, documents and status updates with a footer naming the agent and its session ([example](#example-credit-ai-written-text)).
 - Mask secrets such as API tokens in a comment before it is posted, or refuse the comment.
-- Keep agents out of a team: refuse its writes when an agent's session variable, such as `CLAUDE_CODE_SESSION_ID`, is set.
+- Keep agents out of a team, or stop them deleting anything: refuse those writes when an agent's session variable, such as `CLAUDE_CODE_SESSION_ID`, is set.
 - Enforce a title convention, such as an `area: summary` prefix or a length limit.
 
 ## Quick start
@@ -126,7 +126,7 @@ rewrite = "~/.config/linear/hooks/credit/run"
 
 - The table name is the hook's ID: ASCII letters, digits, `-` and `_`. It appears in messages, trust records and `--skip-hook`. The same ID can't be used in both files.
 - `on` lists one or more [operations](#operations), without repeats.
-- Exactly one of `check` or `rewrite` names the program. A rewrite can be on `comment.create`, `issue.create` or both, not on `issue.update`.
+- Exactly one of `check` or `rewrite` names the program. A rewrite can only be on operations that [send Markdown](#operations); every operation can be checked.
 - A path starting with `~/` is relative to your home directory; any other relative path is relative to the directory of the config file that declares it. The program must be in a directory of its own, not the config file's directory, because everything in that directory is part of its [trust](#trust) digest.
 - The program runs directly, with no shell and no `PATH` lookup, so it needs to be executable and start with a `#!` line.
 - `--config-file` and `--config` overlays cannot define hooks.
@@ -136,26 +136,48 @@ rewrite = "~/.config/linear/hooks/credit/run"
 A broken hook stops only the writes it would have run on:
 
 - An operation in `on` that this version of `linear` doesn't run is ignored, so a config written for a newer version still works. A hook whose operations are all unknown is ignored.
-- Any other mistake in a hook, such as an unknown key, both or neither of `check` and `rewrite`, a rewrite on `issue.update`, or a program in the config file's directory, stops the covered commands for that hook's operations with an error naming the file and the hook. Reads and other commands keep working, and `--skip-hook <ID>` lets a write through while you fix it.
-- When `[hooks]` isn't a table, or a hook's `on` is missing, empty or not a list of strings, the affected operations are unknown, so every covered command stops.
-- The same ID in both the global and the project config stops the covered commands for both hooks' operations, and neither hook runs. Rename one.
+- Any other mistake in a hook, such as an unknown key, both or neither of `check` and `rewrite`, a rewrite on an operation that can only be checked, or a program in the config file's directory, stops the writes of that hook's operations with an error naming the file and the hook. Reads and other commands keep working, and `--skip-hook <ID>` lets a write through while you fix it.
+- When `[hooks]` isn't a table, or a hook's `on` is missing, empty or not a list of strings, the affected operations are unknown, so every write stops.
+- The same ID in both the global and the project config stops the writes of both hooks' operations, and neither hook runs. Rename one.
 - A TOML syntax error is an error for every command, as it is anywhere in a config file.
 
 `linear config check` lists every problem and exits with status 1. `linear hook trust <ID>` fails on a problem with that hook and warns about the others. `linear skill show` marks a broken hook unavailable. All three note operations that are ignored.
 
 ## Operations
 
-| operation | commands |
-| --- | --- |
-| `issue.create` | `issue create`, including `-i` and `--start` |
-| `issue.update` | `issue update`; `issue start`, `issue complete`, `issue cancel`, `issue git start` and `issue jj start` when they change the issue's state |
-| `comment.create` | `issue comment add`, `project comment add`, `initiative comment add` and `document comment add`, including `--reply-to`; `issue attach --comment` |
+Every write `linear` sends to your workspace's data is one operation, and runs the hooks on it. Only `linear api` sends its own requests, without hooks. `config`, `skill` and `template` change only local files, and `auth` manages your login, including revoking an OAuth login at Linear on `auth logout`; none of them runs hooks.
 
-- The state shortcuts propose an update with only `stateId`. When the command leaves the issue as it is, for example `issue start` on an issue that is already started, there is no write, so no hook runs and none needs to be trusted; with `--dry-run` the command says so on stderr and prints nothing.
+An operation is named `<thing>.<change>`, after the command's noun for what changes. A command that sends several writes proposes each one, and a hook only receives those in its `on`. Where a write sends Markdown, a rewrite can replace that one field; every other operation can only be checked.
+
+| operation | commands | a rewrite replaces |
+| --- | --- | --- |
+| `issue.create` | `issue create`, including `-i` and `--start` | `description` |
+| `issue.update` | `issue update`; `issue start`, `issue complete`, `issue cancel`, `issue git start` and `issue jj start` when they change the issue's state; `team delete --move-issues`, once per issue moved | `description` |
+| `issue.archive`, `issue.unarchive`, `issue.delete` | `issue archive`, `issue unarchive`, `issue delete`, once per issue | |
+| `comment.create` | `issue comment add`, `project comment add`, `initiative comment add` and `document comment add`, including `--reply-to`; `issue attach --comment` | `body` |
+| `comment.update` | `issue comment update` | `body` |
+| `comment.delete`, `comment.resolve`, `comment.unresolve` | `issue comment delete`, `issue comment resolve`, `issue comment unresolve` | |
+| `issue-relation.create`, `issue-relation.delete` | `issue relation add`, `issue relation delete` | |
+| `attachment.create` | `issue attach` | |
+| `attachment.link` | `issue link` | |
+| `file.upload` | every file uploaded: `issue attach`, `issue comment add --attach` | |
+| `document.create`, `document.update` | `document create`, `document update` | `content` |
+| `document.delete` | `document delete`, once per document | |
+| `project.create`, `project.update` | `project create`, `project update` | `content` |
+| `project.delete` | `project delete` | |
+| `project-update.create`, `project-update.update` | `project-update create`, `project-update update` | `body` |
+| `milestone.create`, `milestone.update` | `milestone create`, `milestone update` | `description` |
+| `milestone.delete` | `milestone delete` | |
+| `initiative.create`, `initiative.update`, `initiative.archive`, `initiative.unarchive`, `initiative.delete` | the `initiative` commands of the same names, once per initiative | |
+| `initiative-project.create`, `initiative-project.delete` | `initiative add-project`, `initiative remove-project`; `project create --initiative` and `project update`, once per link added or removed | |
+| `initiative-update.create`, `initiative-update.update` | `initiative-update create`, `initiative-update update` | `body` |
+| `label.create`, `label.delete` | `label create`, `label delete` | |
+| `team.create`, `team.delete` | `team create`, `team delete` | |
+
+- A field a rewrite replaces is the one Linear documents as Markdown. A project's, initiative's, label's or team's `description` is a plain summary, not Markdown, so it can't be rewritten; check it instead.
+- A command proposes only the writes it will send. When it leaves something as it is, for example `issue start` on an issue that is already started, `initiative archive` on an archived initiative, or `project update` with the initiatives a project already has, there is no write, so no hook runs and none needs to be trusted; with `--dry-run` the command prints nothing on stdout and says so on stderr when it proposes nothing.
 - `issue git start` and `issue jj start` run the hooks before they create or check out the branch or change, so a refusal leaves your repository as it was.
-- `issue attach` runs the hooks only with `--comment`, on the comment's text, before the file is uploaded. The attachment itself is not a covered write.
-
-Not covered: `team delete --move-issues` (which can move issues into a team without its hooks), every other write, such as projects, documents, labels or deleting an issue, and `linear api`.
+- `issue attach --comment` adds the comment with the attachment, in one write to Linear, so it is proposed twice: as the `comment.create` every comment is, which a comment rewrite can change, then as the `attachment.create` that carries it, as `commentBody`. The comment is sent once.
 
 ## Protocol
 
@@ -176,21 +198,23 @@ The program gets one JSON object on stdin, the write the command proposes:
 | `v` | The protocol version, `1`. |
 | `op` | One of the [operations](#operations). A hook only receives the operations in its `on`. |
 | `workspace` | The workspace the command logs in with, or `null` when it uses an API key directly (`LINEAR_API_KEY` or `api_key`). Pass it on as `--workspace` when the program calls `linear` itself. |
-| `id` | `issue.update` only: the issue being updated. |
-| `input` | The fields of the write, with the names of Linear's `IssueCreateInput`, `IssueUpdateInput` or `CommentCreateInput`. |
+| `id` | The thing the write changes, when it already exists: present on every `.update`, `.delete`, `.archive`, `.unarchive`, `.resolve` and `.unresolve`, absent on a `.create`, `attachment.link` and `file.upload`. |
+| `input` | The fields of the write, with the names of Linear's input for it, such as `IssueUpdateInput` or `DocumentCreateInput`. `{}` when the write sends nothing but `id`. |
 
 IDs come in two forms:
 
-- **Issue identifiers** such as `ENG-123`: `id`, and a comment's `input.issueId`. They are normalized, so `eng-123` and an issue URL both arrive as `ENG-123`.
-- **UUIDs**, for every other reference, even when you named it by key or name on the command line: `teamId`, `assigneeId`, `delegateId`, `stateId`, `parentId`, `projectId`, `projectMilestoneId`, `cycleId`, `templateId`, and the entries of `labelIds`, `addedLabelIds` and `removedLabelIds`. On a comment, `projectId`, `initiativeId` and `documentContentId` (the document's content, not the document) are UUIDs, `parentId` is the top-level comment a reply is on, and `id` is the new comment's own ID when `--id` sets it.
+- **Issue identifiers** such as `ENG-123`: the `id` of an `issue.*` operation, and a comment's `input.issueId`. They are normalized, so `eng-123` and an issue URL both arrive as `ENG-123`.
+- **UUIDs**, for everything else, even when you named it by key, slug or name on the command line: the `id` of every other operation, and references in `input` such as `teamId`, `assigneeId`, `stateId`, `projectId`, `initiativeId`, `labelIds` or `leadId`. On a comment, `projectId`, `initiativeId` and `documentContentId` (the document's content, not the document) are UUIDs, `parentId` is the top-level comment a reply is on, and `id` is the new comment's own ID when `--id` sets it. `comment.resolve` and `comment.unresolve` have the thread's top-level comment as `id`.
 
 Omitted and `null` mean different things:
 
 - In an update, an omitted field is left as it is, and `null` clears it (`--clear-estimate`, `--unassign`). `labelIds` replaces the issue's labels; `addedLabelIds` and `removedLabelIds` change them.
-- In a create, an omitted field is one the command doesn't set, which Linear may fill from a template or a default. `labelIds` is always present, `[]` when there are none.
+- In a create, an omitted field is one the command doesn't set, which Linear may fill from a template or a default. An issue's `labelIds` is always present, `[]` when there are none.
 - A comment has exactly one target: `issueId`, `projectId`, `initiativeId` or `documentContentId`. A reply also has `parentId`.
 
-`input` is what the command proposes before Linear applies templates or defaults, and before any attachment is uploaded.
+`input` is what the command proposes before Linear applies templates or defaults, and before any file is uploaded. A `file.upload` has the file's `filename`, `contentType`, `size` in bytes and `makePublic`, never its contents. An `attachment.create` for an uploaded file can't know the file's URL yet: in place of `url` it has `urlFromUpload`, the same fields as the `file.upload` whose URL it will get.
+
+`linear hook schema` describes every operation's `input`.
 
 ### Results
 
@@ -206,23 +230,22 @@ A hook may write at most 1 MiB to stdout and 1 MiB to stderr. Past either limit 
 
 0 and 2 are the only outcomes, and that won't change: every other exit status is a failure, now and in later versions. New kinds of results, if any, will come as JSON on stdout.
 
-A rewrite that changes the write prints one JSON object naming only the text it replaces, under its name in `input`:
+A rewrite that changes the write prints one JSON object naming only the text it replaces, under its name in `input`, the field the [operations table](#operations) gives:
 
-| operation | a rewrite prints | schema |
-| --- | --- | --- |
-| `comment.create` | `{"body": "Fixed in #42.\n\n---\n_Written with Claude Opus 5.5._"}` | `#/$defs/CommentRewrite` |
-| `issue.create` | `{"description": "Steps to reproduce…\n\n---\n_Written with Codex._"}` | `#/$defs/IssueCreateRewrite` |
+```json
+{"body": "Fixed in #42.\n\n---\n_Written with Claude Opus 5.5._"}
+```
 
 - The text must be a non-blank string. Any other key, a repeated key, `null`, more than one value, or output that is only whitespace is a failure. A trailing newline is fine.
 - A rewrite can't change anything else: not what a comment is on, nor an issue's title, team, labels or template.
-- A rewrite replaces only a description the command sends. A new issue without one gets its description from the team's template, which Linear applies once it receives the issue, so a rewrite that prints a description when `input.description` is absent fails. Print nothing then.
+- A rewrite replaces only text the write sends. An update that leaves the text as it is, such as `issue update --priority 1` or a status update edit that changes only its health, doesn't send it, and a new issue without a description gets one from the team's template once Linear receives it. A rewrite that prints text when its field is absent from `input` fails, so print nothing then.
 - The new text is normalized the way `--body-file` and `--description-file` input is: every leading byte order mark is removed, and trailing whitespace is trimmed.
 
 The program runs in the current directory with your environment as `linear` received it. Values from a `.env` file and stored credentials are not passed on. It has 30 seconds to finish before it is killed, and a background process still holding its stdout open is a failure. Use `$(dirname "$0")` to find files next to it.
 
 ### Schema and compatibility
 
-`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. Its root describes what a hook reads on stdin, and `#/$defs/CommentRewrite` and `#/$defs/IssueCreateRewrite` what a rewrite prints. Save it beside the hook:
+`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. Its root describes what a hook reads on stdin, one branch per operation, and each branch's description names the definition of what a rewrite of it prints, `#/$defs/<Thing><Change>Rewrite` such as `#/$defs/DocumentUpdateRewrite`, or says it can only be checked. A rewrite of `comment.create` prints `#/$defs/CommentRewrite`. Save it beside the hook:
 
 ```sh
 linear hook schema > hook.schema.json
@@ -230,7 +253,7 @@ linear hook schema > hook.schema.json
 
 Releases starting with the first one that has the command also publish it at `https://raw.githubusercontent.com/schpet/linear-cli/v<version>/docs/hook.schema.json`.
 
-- The stdin schema is open: no object in it forbids extra keys, so a hook that validates its input keeps working when `linear` adds one. What a rewrite prints is closed: `body` is `CommentRewrite`'s only key, and `description` `IssueCreateRewrite`'s.
+- The stdin schema is open: no object in it forbids extra keys, so a hook that validates its input keeps working when `linear` adds one. What a rewrite prints is closed: each definition has its one key, such as `body` for `CommentRewrite`.
 - Within `v: 1`, changes are only additive: new keys, new operations and new optional fields. A field keeps its meaning, and a flag keeps filling the same field.
 - A change that could break a hook would be a version 2, and a hook only gets it by asking for it in its config. A hook that doesn't ask keeps getting version 1.
 - The schema describes each field's shape, not which combinations a command sends: the schema lets `labelIds` be absent from an `issue.create`, though `issue create` always sends it.
@@ -240,15 +263,16 @@ The examples here validate stdin with zod's `z.fromJSONSchema`, which zod marks 
 
 ## Order
 
-Each covered command first checks `--skip-hook` and that every applicable hook is trusted, before it opens the editor or the `-i` wizard, so an untrusted hook fails before you type anything. Files to upload are checked before any hook runs, too: a file that is missing, over 100 MiB, or not an image with `--public` fails a dry run as it would the real one. When the write is ready:
+A command first checks `--skip-hook`, and that every hook on the writes it is sure to send is configured correctly and trusted, before it looks anything up, opens the editor or the `-i` wizard, or asks for confirmation, so an untrusted hook fails before you type anything. A write the command may find it doesn't need, such as the state change of `issue start`, has its hooks checked once it is proposed. Files to upload are checked before any hook runs, too: a file that is missing, over 100 MiB, or not an image with `--public` fails a dry run as it would the real one. Then:
 
 1. Skipped hooks are noted on stderr.
-2. Rewrites run in ID order. Each gets the input as the previous one left it. A refusal stops here.
-3. Checks run in ID order against the final input, which is exactly what will be sent. All of them run, even after one fails, and their refusals are reported together. If any check failed, the command exits with status 1, and the error lists the refusals after the failures; otherwise refusals exit with status 6.
-4. With `--dry-run`, the final envelope is printed and the command stops.
-5. Attachments are uploaded, `issue git start` and `issue jj start` prepare the branch or change, and the write is sent.
+2. The command proposes every write it will send, in the order it will send them: files before the comment or attachment that links them, an issue's moves before its team's deletion, a project before its initiative links, and several issues, documents or initiatives in the order given. For each write in turn:
+   1. Rewrites run in ID order. Each gets the input as the previous one left it. A refusal stops here.
+   2. Checks run in ID order against the final input, which is exactly what will be sent. All of them run, even after one fails, and their refusals are reported together. If any check failed, the command exits with status 1, and the error lists the refusals after the failures; otherwise refusals exit with status 6.
+3. With `--dry-run`, the final envelopes are printed and the command stops.
+4. Files are uploaded, `issue git start` and `issue jj start` prepare the branch or change, and the writes are sent.
 
-Nothing is uploaded, sent or changed in your repository after a refusal or a failure. A refusal names the hooks and prefixes each line of their stderr with the ID (control characters are removed):
+Nothing is uploaded, sent or changed in your repository after a refusal or a failure, even when it is the last of several writes: deleting ten issues sends nothing when a hook refuses the tenth. Once the writes are sent, a network error partway through is reported as each command reports it otherwise, naming what was sent. A refusal names the hooks and prefixes each line of their stderr with the ID (control characters are removed):
 
 ```text
 ✗ Failed to create issue: hook eng-intake refused the write
@@ -257,7 +281,7 @@ eng-intake: set an estimate with --estimate <points>
 
 ### Getting your text back
 
-When you typed a comment in the editor, or a description in the `issue create -i` wizard, and a hook refuses or fails, nothing you typed is lost, even on a dry run. The text, as you wrote it before any rewrite, is saved to a private file in your temporary directory, and the error says how to try again without retyping it: pass `--body-file <path>` for a comment, or run `linear issue create` without `-i`, passing `--title`, `--team` and the other fields as flags with `--description-file <path>`. On Windows the file gets the temporary directory's permissions rather than being private to you.
+When you typed a comment, a comment edit, a status update or a document's text in the editor (`document create`, `document update --edit`), or a description in the `issue create -i` wizard, and a hook refuses or fails, nothing you typed is lost, even on a dry run. The text, as you wrote it before any rewrite, is saved to a private file in your temporary directory, and the error says how to try again without retyping it: pass `--body-file <path>` for a comment or a status update, `--content-file <path>` for a document, or run `linear issue create` without `-i`, passing `--title`, `--team` and the other fields as flags with `--description-file <path>`. On Windows the file gets the temporary directory's permissions rather than being private to you.
 
 ## Trust
 
@@ -279,31 +303,33 @@ The files are hashed just before the program runs. A file changed between the ha
 
 ## Skipping and previewing
 
-Covered commands take two flags (`issue attach` only with `--comment`):
+Every command that writes to Linear takes two flags:
 
-- `--skip-hook <ID>` skips one hook for this command, with a note on stderr. Repeat it to skip several. It also skips a hook whose definition is broken, while you fix it. An ID that is not configured or does not apply to the command is a usage error (exit status 2), even when no hooks are configured. A skipped project hook does not need to be trusted.
-- `--dry-run` runs the hooks and prints the write as it would be sent, as an envelope in JSON on stdout, then stops. Nothing is uploaded, sent to Linear or changed in your repository, though the hooks themselves do run. It works with no hooks configured, to show what a command would send, but it still needs a login, since the envelope names the workspace.
+- `--skip-hook <ID>` skips one hook for this command, with a note on stderr. Repeat it to skip several. It also skips a hook whose definition is broken, while you fix it. An ID that is not configured or does not apply to any write the command can send is a usage error (exit status 2), even when no hooks are configured. A skipped project hook does not need to be trusted.
+- `--dry-run` runs the hooks and prints each write as it would be sent, an envelope in JSON on stdout, then stops. A command that sends one write prints one object; one that sends several prints one object per write, in the order it would send them, which `jq` reads as a stream (`jq -c 'select(.op == "issue.delete") | .id'`). Nothing is uploaded, sent to Linear or changed in your repository, and nothing asks for confirmation (prompts for missing input still do), though the hooks themselves do run. A command with nothing to send prints nothing on stdout and says why on stderr. When some items of a bulk command can't be found or looked up, the dry run prints the envelopes of the others, then fails with the exit status the real run would. It works with no hooks configured, to show what a command would send, but it still needs a login, since the envelope names the workspace.
 
 ## Attachments
 
-Hooks see only a comment's text. `issue comment add --attach` uploads the files after the hooks accept the comment, then adds a Markdown link for each to the approved text: after a blank line, one per line. A file name is escaped and its URL encoded, so each file adds exactly one link. A comment with only attachments reaches the hooks with an empty body. `--dry-run` prints the text without the links, and nothing is uploaded after a refusal or a dry run.
+A file is uploaded in two steps, and only after every hook on the command passed: `linear` asks Linear where to put it, which is the `file.upload` write the hooks see, then sends the file there. Hooks see the file's name, type, size and whether it is public, not its contents. Before the hooks run, `linear` reads the file and keeps a SHA-256 digest of its contents (not part of the envelope); the bytes it uploads must have that digest. A file that changes after its hooks ran, even to contents of the same size, is not uploaded and the command fails, naming any files it already uploaded before it, which nothing links to.
+
+`issue comment add --attach` proposes a `file.upload` for each file, then the comment, as its text alone; once all pass, it uploads the files and adds a Markdown link for each to the approved text: after a blank line, one per line. A file name is escaped and its URL encoded, so each file adds exactly one link. A comment with only attachments reaches the hooks with an empty body. `--dry-run` prints the text without the links.
 
 ## Passing data from the caller
 
-A hook sees only the write and its environment, which is the one `linear` was run with. That already says a lot: coding agents export their session IDs, which the [credit example](#example-credit-ai-written-comments-and-issues) uses to name the agent. When a hook needs something else, have the caller set a variable on the command, and refuse with a message that names it when it's missing; an agent reads the message and retries with the variable set. A variable set only in a `.env` file does not reach the program.
+A hook sees only the write and its environment, which is the one `linear` was run with. That already says a lot: coding agents export their session IDs, which the [credit example](#example-credit-ai-written-text) uses to name the agent. When a hook needs something else, have the caller set a variable on the command, and refuse with a message that names it when it's missing; an agent reads the message and retries with the variable set. A variable set only in a `.env` file does not reach the program.
 
-## Example: credit AI-written comments and issues
+## Example: credit AI-written text
 
-This global rewrite adds a footer naming the agent that wrote a comment or created an issue, and its session, such as ``_Written with Claude Code, session `3f2a9c1e-…`._``, so a reader can find the transcript later. Coding agents export their session ID to every command they run, and a hook gets `linear`'s environment, so the hook needs nothing from the caller: Claude Code sets `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`, and pi `PI_SESSION_ID` and `PI_MODEL`. An agent started by another inherits the outer one's variables, so the hook checks Codex and pi, which are usually the inner ones, before Claude Code. With none of them set, a person wrote it, and the hook prints nothing. It never refuses.
+This global rewrite adds a footer naming the agent that wrote a comment, an issue, a document or a status update, and its session, such as ``_Written with Claude Code, session `3f2a9c1e-…`._``, so a reader can find the transcript later. Coding agents export their session ID to every command they run, and a hook gets `linear`'s environment, so the hook needs nothing from the caller: Claude Code sets `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`, and pi `PI_SESSION_ID` and `PI_MODEL`. An agent started by another inherits the outer one's variables, so the hook checks Codex and pi, which are usually the inner ones, before Claude Code. With none of them set, a person wrote it, and the hook prints nothing. It never refuses.
 
 ```toml
 # ~/.config/linear/linear.toml
 [hooks.credit]
-on = ["comment.create", "issue.create"]
+on = ["comment.create", "issue.create", "document.create", "project-update.create", "initiative-update.create"]
 rewrite = "~/.config/linear/hooks/credit/run"
 ```
 
-Because it runs on every command that adds a comment or creates an issue, it works the same for every agent. It reads `op` to tell the two apart, checks its input against the schema, and checks its output against `#/$defs/CommentRewrite` or `#/$defs/IssueCreateRewrite`. A new issue without a description keeps the team's template, uncredited.
+Because it runs on every command that writes one of them, it works the same for every agent. It reads `op` to find the field to credit, checks its input against the schema, and checks its output against that operation's definition. A new issue without a description keeps the team's template, uncredited. It credits new text only: an edit keeps the footer the text already has.
 
 ```ts
 #!/usr/bin/env -S deno run --quiet --allow-env=CODEX_THREAD_ID,PI_SESSION_ID,PI_MODEL,CLAUDE_CODE_SESSION_ID
@@ -315,14 +341,20 @@ import imported from "./hook.schema.json" with { type: "json" };
 const schema = JSON.parse(JSON.stringify(imported));
 const Protocol = z.fromJSONSchema(schema); // experimental in zod
 const output = (name: string) => z.fromJSONSchema({ $defs: schema.$defs, $ref: `#/$defs/${name}` });
-const CommentRewrite = output("CommentRewrite");
-const IssueCreateRewrite = output("IssueCreateRewrite");
-const Envelope = Protocol.pipe(z.discriminatedUnion("op", [
-  z.object({ op: z.literal("comment.create"), input: z.object({ body: z.string() }) }),
-  z.object({ op: z.literal("issue.create"), input: z.object({ description: z.string().optional() }) }),
-]));
-
-const envelope = Envelope.parse(JSON.parse(await new Response(Deno.stdin.readable).text()));
+// Each operation in `on`: the field it sends its Markdown in, and what a rewrite prints.
+const FIELDS: Record<string, [string, string]> = {
+  "comment.create": ["body", "CommentRewrite"],
+  "issue.create": ["description", "IssueCreateRewrite"],
+  "document.create": ["content", "DocumentCreateRewrite"],
+  "project-update.create": ["body", "ProjectUpdateCreateRewrite"],
+  "initiative-update.create": ["body", "InitiativeUpdateCreateRewrite"],
+};
+const envelope = Protocol.pipe(z.object({ op: z.string(), input: z.record(z.string(), z.unknown()) }))
+  .parse(JSON.parse(await new Response(Deno.stdin.readable).text()));
+const [field, rewrite] = FIELDS[envelope.op] ?? [];
+if (!field) throw new Error(`credit: not configured for ${envelope.op}`);
+const text = z.string().optional().parse(envelope.input[field]);
+if (text === undefined) Deno.exit(0); // no text sent, such as a new issue that uses the template
 
 // An agent started by another inherits the outer one's variables, so check the
 // ones usually started from inside another agent first.
@@ -341,11 +373,7 @@ const credit = (text: string) => {
   return text === "" ? footer : `${text}\n\n${footer}`;
 };
 
-if (envelope.op === "comment.create") {
-  console.log(JSON.stringify(CommentRewrite.parse({ body: credit(envelope.input.body) })));
-} else if (envelope.input.description !== undefined) {
-  console.log(JSON.stringify(IssueCreateRewrite.parse({ description: credit(envelope.input.description) })));
-}
+console.log(JSON.stringify(output(rewrite).parse({ [field]: credit(text) })));
 ```
 
 To have a person approve the final text before it is sent, preview it, show it to them, then send the approved file. Show it only when the preview succeeded: a failed preview still leaves an empty `approved.md`, and an empty file sends no text at all.
@@ -353,7 +381,7 @@ To have a person approve the final text before it is sent, preview it, show it t
 ```sh
 set -o pipefail
 linear issue comment add ENG-123 --body-file draft.md --dry-run \
-  | jq -j .input.body > approved.md || exit
+  | jq -j 'select(.op == "comment.create") | .input.body' > approved.md || exit
 # show approved.md; once it is approved:
 linear issue comment add ENG-123 --body-file approved.md
 
@@ -364,4 +392,4 @@ linear issue create -t "Crash on save" --description-file draft.md --dry-run \
 linear issue create -t "Crash on save" --description-file approved.md
 ```
 
-Run both from the same session, so the footer comes out the same: the second time the hook finds it and leaves the text alone, so what is sent is what was approved, and checks still run on it. With `--attach`, pass the same files both times: their links are added after the approved text. A rewrite that would change the text again on the second run needs `--skip-hook <ID>` there, with the person's agreement.
+Run both from the same session, so the footer comes out the same: the second time the hook finds it and leaves the text alone, so what is sent is what was approved, and checks still run on it. With `--attach`, pass the same files both times: the preview also prints their `file.upload` writes, which the `select` leaves out, and their links are added after the approved text. A rewrite that would change the text again on the second run needs `--skip-hook <ID>` there, with the person's agreement.

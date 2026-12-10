@@ -23,7 +23,7 @@ pub fn run(ctx: &Ctx, args: &IssueUpdate) -> Result<()> {
 }
 
 fn update(ctx: &Ctx, args: &IssueUpdate) -> Result<()> {
-    crate::hook::preflight(ctx, &args.hook, Op::IssueUpdate)?;
+    crate::hook::preflight(ctx, &args.hook, &[Op::IssueUpdate], &[])?;
     let parent = super::reference::parent(ctx, args.parent.as_ref())?;
     let fields = Fields::new(args, parent);
     let description = fields.local()?;
@@ -34,7 +34,10 @@ fn update(ctx: &Ctx, args: &IssueUpdate) -> Result<()> {
         id: identifier,
         input: changes,
     };
-    let Some(write) = crate::hook::prepare(ctx, &args.hook, variables)? else {
+    let Some(write) = crate::hook::prepare::<crate::graphql::operations::issue::UpdateIssue>(
+        ctx, &args.hook, variables,
+    )?
+    else {
         return Ok(());
     };
     let issue = ctx.spin(true, backend.update(write))?;

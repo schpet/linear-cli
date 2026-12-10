@@ -10,6 +10,7 @@ use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::common::IdVariables;
 use crate::graphql::operations::common::NameVariables;
 use crate::graphql::operations::label::{DeleteIssueLabel, GetLabelById, GetLabelByName, Label};
+use crate::hook::Op;
 use crate::platform::prompt::Choice;
 use crate::refs::{self, is_linear_uuid, reject_linear_url, team::TeamReference};
 
@@ -18,6 +19,7 @@ pub fn run(ctx: &Ctx, args: &LabelDelete) -> Result<()> {
 }
 
 fn delete(ctx: &Ctx, args: &LabelDelete) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::LabelDelete], &[])?;
     let reference = &args.name_or_id;
     reject_linear_url(reference, "a label name or UUID")?;
     let by_id = is_linear_uuid(reference);
@@ -30,7 +32,7 @@ fn delete(ctx: &Ctx, args: &LabelDelete) -> Result<()> {
     let team = team
         .map(|team| TeamReference::parse(&team, &ctx.scope()?))
         .transpose()?;
-    if !args.confirm.yes {
+    if !args.confirm.yes && !args.hook.dry_run {
         ctx.require_tty("for confirmation", "--yes")?;
     }
     let client = ctx.client()?;
@@ -57,15 +59,16 @@ fn delete(ctx: &Ctx, args: &LabelDelete) -> Result<()> {
         _ => choose(ctx, reference, &labels)?,
     };
     let question = format!("Delete label \"{}\"?", display(&label));
-    if !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
         return Ok(());
     }
-    let result: DeleteIssueLabel = ctx.spin(
-        true,
-        client.mutate(IdVariables {
-            id: label.id.inner().to_owned(),
-        }),
-    )?;
+    let variables = IdVariables {
+        id: label.id.inner().to_owned(),
+    };
+    let Some(write) = crate::hook::prepare::<DeleteIssueLabel>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let result: DeleteIssueLabel = ctx.spin(true, client.mutate(write))?;
     if !result.issue_label_delete.success {
         return Err(Error::new("Linear did not delete the label"));
     }

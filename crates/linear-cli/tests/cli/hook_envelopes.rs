@@ -32,10 +32,19 @@ const INITIATIVE: &str = "e0000000-0000-4000-8000-000000000016";
 const DOCUMENT: &str = "e0000000-0000-4000-8000-000000000017";
 const DOCUMENT_CONTENT: &str = "e0000000-0000-4000-8000-000000000018";
 
-/// The envelope `args` prints with `--dry-run`, checking that nothing was
-/// sent or uploaded.
+/// The envelope `args` prints with `--dry-run`, which proposes one write,
+/// checking that nothing was sent or uploaded.
 #[track_caller]
 fn preview(api: &MockLinear, cli: &Cli, args: &[&str]) -> Value {
+    let mut envelopes = previews(api, cli, args);
+    assert_eq!(envelopes.len(), 1, "{envelopes:#?}");
+    envelopes.remove(0)
+}
+
+/// Every envelope `args` prints with `--dry-run`, in order, checking that
+/// nothing was sent or uploaded.
+#[track_caller]
+fn previews(api: &MockLinear, cli: &Cli, args: &[&str]) -> Vec<Value> {
     let mut args = args.to_vec();
     args.push("--dry-run");
     let run = cli.run(&args);
@@ -48,7 +57,10 @@ fn preview(api: &MockLinear, cli: &Cli, args: &[&str]) -> Value {
             request.operation
         );
     }
-    serde_json::from_str(&run.stdout).unwrap_or_else(|error| panic!("{error}\n{run}"))
+    serde_json::Deserializer::from_str(&run.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap_or_else(|error| panic!("{error}\n{run}"))
 }
 
 fn create(input: Value) -> Value {
@@ -370,10 +382,11 @@ fn issue_create_wizard() {
                 ("Description (optional", "It broke\r"),
                 ("What next?", "\r"),
                 ("Start this issue now", "\r"),
-                ("Create issue \"Fix it\" in ENG? (y/N)", "y\r"),
             ],
         );
+    // A dry run sends nothing, so it asks for no confirmation.
     run.success();
+    assert!(!run.stdout.contains("Create issue \"Fix it\""), "{run}");
     let (_, json) = run
         .stdout
         .split_once("\n{")
@@ -631,9 +644,10 @@ fn project_initiative_and_document_comments() {
     );
 }
 
-/// An issue comment with files previews only its text: the links are added
-/// once it is approved. A named workspace credential is the envelope's
-/// `workspace`.
+/// An issue comment with files previews each upload, then only its text:
+/// the links are added once it is approved. `issue attach --comment`
+/// previews the upload, the comment as any comment, then the attachment
+/// carrying it. A named workspace credential is the envelope's `workspace`.
 #[test]
 fn comment_text_with_attachments_and_a_named_workspace() {
     let api = MockLinear::start();
@@ -641,7 +655,10 @@ fn comment_text_with_attachments_and_a_named_workspace() {
         .endpoint(&api)
         .credentials("default = \"acme\"\nacme = \"key-acme\"\n")
         .file("cwd/shot.png", "png-bytes");
-    let envelope = preview(
+    let file = json!({ "filename": "shot.png", "contentType": "image/png", "size": 9,
+                       "makePublic": false });
+    let upload = json!({ "v": 1, "op": "file.upload", "workspace": "acme", "input": file });
+    let envelopes = previews(
         &api,
         &cli,
         &[
@@ -649,12 +666,15 @@ fn comment_text_with_attachments_and_a_named_workspace() {
         ],
     );
     assert_eq!(
-        envelope,
-        json!({ "v": 1, "op": "comment.create", "workspace": "acme",
-                "input": { "body": "See", "issueId": "ENG-1" } })
+        envelopes,
+        [
+            upload.clone(),
+            json!({ "v": 1, "op": "comment.create", "workspace": "acme",
+                    "input": { "body": "See", "issueId": "ENG-1" } })
+        ]
     );
     api.on("GetIssueId", json!({ "issue": { "id": ISSUE } }));
-    let envelope = preview(
+    let envelopes = previews(
         &api,
         &cli,
         &[
@@ -667,8 +687,14 @@ fn comment_text_with_attachments_and_a_named_workspace() {
         ],
     );
     assert_eq!(
-        envelope,
-        json!({ "v": 1, "op": "comment.create", "workspace": "acme",
-                "input": { "body": "Screenshot attached", "issueId": "ENG-1" } })
+        envelopes,
+        [
+            upload,
+            json!({ "v": 1, "op": "comment.create", "workspace": "acme",
+                    "input": { "body": "Screenshot attached", "issueId": "ENG-1" } }),
+            json!({ "v": 1, "op": "attachment.create", "workspace": "acme",
+                    "input": { "issueId": ISSUE, "title": "shot.png", "urlFromUpload": file,
+                               "commentBody": "Screenshot attached" } }),
+        ]
     );
 }

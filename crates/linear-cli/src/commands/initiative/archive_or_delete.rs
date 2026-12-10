@@ -1,5 +1,6 @@
 //! What `initiative archive` and `initiative delete` share: one initiative or
 //! many, confirmation, and the summary.
+use crate::cli::HookArgs;
 use crate::client::LinearClient;
 use crate::commands::bulk::{self, BulkInput, BulkResult, Found, Skipped, Verb};
 use crate::commands::outcome;
@@ -9,6 +10,7 @@ use crate::graphql::operations::common::IdVariables;
 use crate::graphql::operations::initiative::{
     ArchiveInitiative, DeleteInitiative, GetInitiativeForArchive, GetInitiativeForDelete,
 };
+use crate::hook::{self, Approval, Batch, Op, Prepared};
 use crate::platform::prompt::Text;
 use crate::refs::{
     self,
@@ -20,6 +22,7 @@ pub struct Request<'a> {
     /// `--yes`: no prompt.
     pub yes: bool,
     pub bulk: BulkInput<'a>,
+    pub hook: &'a HookArgs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +46,15 @@ impl Mode {
         }
     }
 
+    /// Archiving an archived initiative sends nothing, so its hooks are
+    /// checked once the write is proposed.
+    fn preflight(self, ctx: &Ctx, args: &HookArgs) -> Result<()> {
+        match self {
+            Self::Archive => hook::preflight(ctx, args, &[], &[Op::InitiativeArchive]),
+            Self::Delete => hook::preflight(ctx, args, &[Op::InitiativeDelete], &[]),
+        }
+    }
+
     /// Archived initiatives can be deleted but not archived again.
     const fn archived(self) -> Archived {
         match self {
@@ -55,7 +67,8 @@ impl Mode {
 const PERMANENT: &str = "\n⚠️  This action is PERMANENT and cannot be undone.\n\n";
 
 pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
-    if !request.yes {
+    mode.preflight(ctx, request.hook)?;
+    if !request.yes && !request.hook.dry_run {
         ctx.require_tty("for confirmation", "--yes")?;
     }
     if request.bulk.requested() {
@@ -73,10 +86,11 @@ pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
             .ok_or_else(|| Error::not_found("Initiative", original))
     })?;
     if details.already_archived {
-        return ctx.print(format!(
-            "Initiative \"{}\" is already archived.\n",
-            details.name
-        ));
+        return outcome::unchanged(
+            ctx,
+            request.hook.dry_run,
+            &format!("Initiative \"{}\" is already archived.\n", details.name),
+        );
     }
     if details.linked_projects > 0 {
         ctx.eprint(format!(
@@ -84,10 +98,15 @@ pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
             details.name, details.linked_projects
         ))?;
     }
-    if !request.yes && !confirm_single(ctx, mode, &details.name)? {
+    if !request.yes && !request.hook.dry_run && !confirm_single(ctx, mode, &details.name)? {
         return outcome::canceled(ctx);
     }
-    ctx.spin(true, submit(client, &details.id, mode))?;
+    let mut batch = Batch::new(ctx, request.hook)?;
+    let pending = Pending::add(&mut batch, mode, &details.id)?;
+    let Some(approval) = batch.finish()? else {
+        return Ok(());
+    };
+    ctx.spin(true, submit(client, pending.approve(&approval)))?;
     let done = match mode {
         Mode::Archive => "Archived",
         Mode::Delete => "Permanently deleted",
@@ -157,14 +176,33 @@ fn run_bulk(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
         Mode::Archive => format!("Archive {count}?"),
         Mode::Delete => format!("Permanently delete {count}?"),
     };
-    if !request.yes && !ctx.confirm(&question, "--yes")? {
+    if !request.yes && !request.hook.dry_run && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
-    let mut results = bulk::run(ctx, found, |found| async move {
-        let outcome = if found.item.already_archived {
-            Ok(())
-        } else {
-            submit(client, &found.item.id, mode).await
+    // An archived initiative proposes no write, so no hook runs for it.
+    let Some((items, approval)) = bulk::prepare(
+        ctx,
+        request.hook,
+        found,
+        &missing,
+        "initiative",
+        |batch, details| {
+            (!details.already_archived)
+                .then(|| Pending::add(batch, mode, &details.id))
+                .transpose()
+        },
+    )?
+    else {
+        return Ok(());
+    };
+    let items: Vec<_> = items
+        .into_iter()
+        .map(|(found, pending)| (found, pending.map(|pending| pending.approve(&approval))))
+        .collect();
+    let mut results = bulk::run(ctx, items, |(found, write)| async move {
+        let outcome = match write {
+            None => Ok(()),
+            Some(write) => submit(client, write).await,
         };
         found.result(outcome)
     })?;
@@ -232,16 +270,46 @@ async fn details(client: &LinearClient, id: &str, mode: Mode) -> Result<Option<D
     })
 }
 
-async fn submit(client: &LinearClient, id: &str, mode: Mode) -> Result<()> {
-    let variables = IdVariables { id: id.to_owned() };
-    let success = match mode {
-        Mode::Archive => {
-            let data: ArchiveInitiative = client.mutate(variables).await?;
-            data.initiative_archive.success
+/// The write of one initiative, through its hooks and waiting for the
+/// rest of the command's.
+enum Pending {
+    Archive(hook::Pending<ArchiveInitiative>),
+    Delete(hook::Pending<DeleteInitiative>),
+}
+
+/// The write of one initiative, approved.
+enum Write {
+    Archive(Prepared<ArchiveInitiative>),
+    Delete(Prepared<DeleteInitiative>),
+}
+
+impl Pending {
+    /// Runs the hooks on `mode`'s write of initiative `id`.
+    fn add(batch: &mut Batch<'_>, mode: Mode, id: &str) -> Result<Self> {
+        let variables = IdVariables { id: id.to_owned() };
+        Ok(match mode {
+            Mode::Archive => Self::Archive(batch.add::<ArchiveInitiative>(variables)?),
+            Mode::Delete => Self::Delete(batch.add::<DeleteInitiative>(variables)?),
+        })
+    }
+
+    fn approve(self, approval: &Approval) -> Write {
+        match self {
+            Self::Archive(pending) => Write::Archive(pending.approve(approval)),
+            Self::Delete(pending) => Write::Delete(pending.approve(approval)),
         }
-        Mode::Delete => {
-            let data: DeleteInitiative = client.mutate(variables).await?;
-            data.initiative_delete.success
+    }
+}
+
+async fn submit(client: &LinearClient, write: Write) -> Result<()> {
+    let (mode, success) = match write {
+        Write::Archive(write) => {
+            let data: ArchiveInitiative = client.mutate(write).await?;
+            (Mode::Archive, data.initiative_archive.success)
+        }
+        Write::Delete(write) => {
+            let data: DeleteInitiative = client.mutate(write).await?;
+            (Mode::Delete, data.initiative_delete.success)
         }
     };
     if !success {

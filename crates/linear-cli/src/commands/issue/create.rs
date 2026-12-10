@@ -27,7 +27,7 @@ pub fn run(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
 }
 
 fn create(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
-    crate::hook::preflight(ctx, &args.hook, Op::IssueCreate)?;
+    crate::hook::preflight(ctx, &args.hook, &[Op::IssueCreate], &[])?;
     // `--interactive` asks for every field; clap keeps it apart from the
     // field flags, so it never overrides a given value.
     let interactive = ctx.optional_prompts(args.interactive)?;
@@ -50,9 +50,10 @@ fn create(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
         }
         fields.title = Some(ctx.prompter()?.text(Text::new("Title:").required())?);
     }
+    // A dry run sends nothing, so it asks for no confirmation.
     let confirm = Confirm {
         typed,
-        yes: args.confirm.yes,
+        yes: args.confirm.yes || args.hook.dry_run,
     };
     let mut ui = Prompts::new(ctx);
     create_with(
@@ -67,7 +68,8 @@ fn create(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
 }
 
 /// Whether to ask before creating: after the `--interactive` wizard, or when
-/// the title was `typed` at a prompt, unless `yes` (`--yes`) was given.
+/// the title was `typed` at a prompt, unless `yes` (`--yes` or `--dry-run`)
+/// was given.
 #[derive(Clone, Copy)]
 struct Confirm {
     typed: bool,
@@ -140,7 +142,10 @@ fn create_with(
         (assembled.input, None)
     };
     let variables = CreateIssueVariables { input };
-    let prepared = crate::hook::prepare(ctx, hook, variables).map_err(|error| match &typed {
+    let prepared = crate::hook::prepare::<crate::graphql::operations::issue::CreateIssue>(
+        ctx, hook, variables,
+    )
+    .map_err(|error| match &typed {
         Some(text) => draft::rescue(error, text, draft::Kind::WizardDescription),
         None => error,
     });

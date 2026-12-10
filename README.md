@@ -405,7 +405,7 @@ run `linear config check` to check the loaded environment, `.env`, global/projec
 
 ## pre-write hooks
 
-a pre-write hook is a program of your own that `linear` runs before it creates or updates an issue or adds a comment. it can refuse the write with a message saying how to fix it, or rewrite a comment's body or a new issue's description. use hooks to hold people, scripts and AI agents to the same conventions: required fields for a team, a title format, credit on AI-written comments and issues, no secrets in comments. hooks in a repository's `.linear.toml` run once each person approves them with `linear hook trust`, and `--dry-run` shows what a command would send without sending it. see [docs/hooks.md](docs/hooks.md).
+a pre-write hook is a program of your own that `linear` runs before every write it sends to Linear: creating, updating, archiving or deleting issues, comments, documents, projects, status updates and the rest. it can refuse the write with a message saying how to fix it, or rewrite the Markdown the write sends, such as a comment's body or a document's content. use hooks to hold people, scripts and AI agents to the same conventions: required fields for a team, a title format, credit on AI-written text, no secrets in comments, no deletes from agents. hooks in a repository's `.linear.toml` run once each person approves them with `linear hook trust`, and `--dry-run` shows what a command would send without sending it. see [docs/hooks.md](docs/hooks.md).
 
 ## exit status
 

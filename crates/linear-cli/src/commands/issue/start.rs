@@ -31,7 +31,7 @@ fn start(ctx: &Ctx, args: &IssueStart) -> Result<()> {
             ),
         );
     }
-    crate::hook::check_skips(ctx, &args.hook, crate::hook::Op::IssueUpdate)?;
+    crate::hook::preflight(ctx, &args.hook, &[], &[crate::hook::Op::IssueUpdate])?;
     let identifier = target(ctx, &args.target)?;
     transition::run_for(ctx, Verb::Start, identifier, &args.hook)
 }

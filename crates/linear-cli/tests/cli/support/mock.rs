@@ -64,7 +64,14 @@ struct Reply {
     status: u16,
     /// Response headers besides `Content-Length` and `Connection`.
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    body: Body,
+}
+
+#[derive(Debug)]
+enum Body {
+    Fixed(Vec<u8>),
+    /// `{"data": …}` made from the request's variables.
+    Data(fn(&Value) -> Value),
 }
 
 fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -162,7 +169,18 @@ impl MockLinear {
             },
             status: 200,
             headers: headers(&[("Content-Type", "application/json")]),
-            body: body.to_string().into_bytes(),
+            body: Body::Fixed(body.to_string().into_bytes()),
+        })
+    }
+
+    /// Reply to the next `operation` request with `{"data": data(variables)}`,
+    /// for a reply that echoes what was sent, like an ID the CLI chose.
+    pub fn on_with(&self, operation: &str, data: fn(&Value) -> Value) -> &Self {
+        self.push(Reply {
+            route: Route::Operation(operation.to_owned()),
+            status: 200,
+            headers: headers(&[("Content-Type", "application/json")]),
+            body: Body::Data(data),
         })
     }
 
@@ -177,7 +195,7 @@ impl MockLinear {
             route: Route::Operation(operation.to_owned()),
             status,
             headers: headers(&[("Content-Type", content_type)]),
-            body: body.as_bytes().to_vec(),
+            body: Body::Fixed(body.as_bytes().to_vec()),
         })
     }
 
@@ -187,7 +205,7 @@ impl MockLinear {
             route: Route::Operation(operation.to_owned()),
             status: 302,
             headers: headers(&[("Location", location)]),
-            body: Vec::new(),
+            body: Body::Fixed(Vec::new()),
         })
     }
 
@@ -218,7 +236,7 @@ impl MockLinear {
             },
             status,
             headers: headers(response_headers),
-            body: body.to_vec(),
+            body: Body::Fixed(body.to_vec()),
         })
     }
 
@@ -318,7 +336,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
         // The shutdown wake-up connection and aborted clients send nothing.
         return;
     };
-    let reply = {
+    let (reply, variables) = {
         let mut state = state.lock().expect("mock state lock");
         let reply = state
             .pending
@@ -331,11 +349,19 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
                 request.method, request.path, request.operation, request.variables
             ));
         }
+        let variables = request.variables.clone();
         state.requests.push(request);
-        reply
+        (reply, variables)
     };
     let (status, headers, body) = match reply {
-        Some(reply) => (reply.status, reply.headers, reply.body),
+        Some(reply) => (
+            reply.status,
+            reply.headers,
+            match reply.body {
+                Body::Fixed(body) => body,
+                Body::Data(data) => json!({ "data": data(&variables) }).to_string().into_bytes(),
+            },
+        ),
         None => (
             500,
             headers(&[("Content-Type", "application/json")]),

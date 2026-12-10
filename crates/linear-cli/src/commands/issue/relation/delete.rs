@@ -9,22 +9,29 @@ use crate::graphql::operations::issue::{
     DeleteIssueRelation, DeleteVariables, FindIssueRelation, RelationsPageVariables,
 };
 use crate::graphql::pagination::{self, Page};
+use crate::hook::Op;
 
 pub fn run(ctx: &Ctx, args: &IssueRelationDelete) -> Result<()> {
     delete(ctx, args).context("Failed to delete relation")
 }
 
 fn delete(ctx: &Ctx, args: &IssueRelationDelete) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::IssueRelationDelete], &[])?;
     let (a, b) = super::pair(ctx, &args.issue_id, &args.related_issue_id)?;
     let label = super::label(args.relation_type, &a, &b);
     let client = ctx.client()?;
     let id = ctx.spin(true, find(client, args.relation_type, &a, &b))?;
     let question = format!("Delete relation {label}?");
-    if !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
         return Ok(());
     }
+    let variables = DeleteVariables { id };
+    let Some(write) = crate::hook::prepare::<DeleteIssueRelation>(ctx, &args.hook, variables)?
+    else {
+        return Ok(());
+    };
     let deleted: DeleteIssueRelation = ctx.spin(true, async {
-        match client.mutate(DeleteVariables { id }).await {
+        match client.mutate(write).await {
             Ok(deleted) => Ok(deleted),
             Err(failure) => {
                 Err(super::super::lifecycle::write_error(client, &[&a, &b], failure).await)

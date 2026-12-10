@@ -9,6 +9,7 @@ use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::label::{
     CreateIssueLabel, CreateIssueLabelPayload, CreateIssueLabelVariables, IssueLabelCreateInput,
 };
+use crate::hook::Op;
 use crate::platform::prompt::{Choice, Prompter, Text};
 use crate::refs::{self, team::ResolvedTeam, team::TeamReference};
 
@@ -33,6 +34,7 @@ pub fn run(ctx: &Ctx, args: &LabelCreate) -> Result<()> {
 }
 
 fn create(ctx: &Ctx, args: &LabelCreate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::LabelCreate], &[])?;
     let optional = ctx.optional_prompts(args.interactive)?;
     if args.name.is_none() && !ctx.interactive() {
         return Err(ctx.missing_value("Label name is required", "--name"));
@@ -57,25 +59,29 @@ fn create(ctx: &Ctx, args: &LabelCreate) -> Result<()> {
         }
     };
     let question = format!("Create label \"{}\"?", fields.name);
-    if typed && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if typed && !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
         return Ok(());
     }
     let client = ctx.client()?;
-    let created = ctx.spin(true, async {
-        let team_id = match &fields.team {
-            Team::Workspace => None,
-            Team::Reference(lookup) => Some(refs::team::resolve(client, lookup).await?.id),
-            Team::Picked(id) => Some(id.clone()),
-        };
+    let team_id = match &fields.team {
+        Team::Workspace => None,
+        Team::Reference(lookup) => Some(ctx.spin(true, refs::team::resolve(client, lookup))?.id),
+        Team::Picked(id) => Some(id.clone()),
+    };
+    let variables = CreateIssueLabelVariables {
+        input: IssueLabelCreateInput {
+            name: fields.name.clone(),
+            color: fields.color.clone(),
+            description: fields.description.clone(),
+            team_id,
+        },
+    };
+    let Some(write) = crate::hook::prepare::<CreateIssueLabel>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let created: CreateIssueLabel = ctx.spin(true, async {
         client
-            .mutate::<CreateIssueLabel, _>(CreateIssueLabelVariables {
-                input: IssueLabelCreateInput {
-                    name: fields.name.clone(),
-                    color: fields.color.clone(),
-                    description: fields.description.clone(),
-                    team_id,
-                },
-            })
+            .mutate(write)
             .await
             .map_err(|failure| failure.into_create_error("label"))
     })?;

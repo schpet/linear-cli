@@ -1,8 +1,10 @@
 //! What `issue archive`, `issue unarchive` and `issue delete` share: one
 //! issue or a bulk list, confirmed unless `--yes` is given.
+use crate::cli::HookArgs;
 use crate::cli::values::IssueRef;
 use crate::client::{LinearClient, RequestError};
 use crate::graphql::operations::common::IdVariables;
+use crate::hook::{self, Approval, Batch, Op, Prepared};
 use crate::{
     commands::bulk::{self, BulkInput, BulkResult, Found, Skipped, Verb},
     commands::outcome,
@@ -18,10 +20,12 @@ pub struct Request<'a> {
     /// `--yes`: no prompt.
     pub yes: bool,
     pub bulk: BulkInput<'a>,
+    pub hook: &'a HookArgs,
 }
 
 pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
-    if !request.yes {
+    mode.preflight(ctx, request.hook)?;
+    if !request.yes && !request.hook.dry_run {
         ctx.require_tty("for confirmation", "--yes")?;
     }
     if request.bulk.requested() {
@@ -43,14 +47,28 @@ pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
             Mode::Unarchive => "neither archived nor deleted",
             Mode::Archive | Mode::Delete => "already archived",
         };
-        return ctx.print(format!("Issue \"{}\" is {state}.\n", details.name()));
+        return outcome::unchanged(
+            ctx,
+            request.hook.dry_run,
+            &format!("Issue \"{}\" is {state}.\n", details.name()),
+        );
     }
     let (title, done) = mode.action(details.state);
     let question = format!("{title} issue \"{}\"?", details.name());
-    if !request.yes && !ctx.confirm(&question, "--yes")? {
+    if !request.yes && !request.hook.dry_run && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
-    ctx.spin(true, submit_single(client, &identifier, mode))?;
+    let mut batch = Batch::new(ctx, request.hook)?;
+    // The identifier Linear gives, not the one typed: a moved issue's old
+    // identifier still finds it, but hooks see where it is now.
+    let pending = Pending::add(&mut batch, mode, &details.identifier)?;
+    let Some(approval) = batch.finish()? else {
+        return Ok(());
+    };
+    ctx.spin(
+        true,
+        submit_single(client, &details.identifier, pending.approve(&approval)),
+    )?;
     ctx.print(outcome::done(done, "issue", &details.name(), None))
 }
 
@@ -88,10 +106,34 @@ fn run_bulk(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
         return Err(bulk::none_found(&missing, "issues"));
     }
     let question = format!("{} {}?", mode.title(), bulk::count(found.len(), "issue"));
-    if !request.yes && !ctx.confirm(&question, "--yes")? {
+    if !request.yes && !request.hook.dry_run && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
-    let mut results = bulk::run(ctx, found, |found| apply_item(client, found, mode))?;
+    // An issue the mode leaves as it is proposes no write, so no hook runs
+    // for it; nor does an issue already named, under another identifier.
+    let mut proposed = std::collections::HashSet::new();
+    let Some((items, approval)) = bulk::prepare(
+        ctx,
+        request.hook,
+        found,
+        &missing,
+        "issue",
+        |batch, listed| {
+            (!mode.leaves(listed.state) && proposed.insert(listed.id.clone()))
+                .then(|| Pending::add(batch, mode, &listed.id))
+                .transpose()
+        },
+    )?
+    else {
+        return Ok(());
+    };
+    let items: Vec<_> = items
+        .into_iter()
+        .map(|(found, pending)| (found, pending.map(|pending| pending.approve(&approval))))
+        .collect();
+    let mut results = bulk::run(ctx, items, |(found, write)| {
+        apply_item(client, found, write)
+    })?;
     results.extend(missing.into_iter().map(BulkResult::from));
     bulk::report(ctx, &results, "issue", verb)
 }
@@ -103,6 +145,16 @@ pub enum Mode {
     Delete,
 }
 impl Mode {
+    /// Archiving an archived issue, or unarchiving one that is neither
+    /// archived nor in the trash, sends nothing, so their hooks are checked
+    /// once the write is proposed.
+    fn preflight(self, ctx: &Ctx, args: &HookArgs) -> Result<()> {
+        match self {
+            Self::Archive => hook::preflight(ctx, args, &[], &[Op::IssueArchive]),
+            Self::Unarchive => hook::preflight(ctx, args, &[], &[Op::IssueUnarchive]),
+            Self::Delete => hook::preflight(ctx, args, &[Op::IssueDelete], &[]),
+        }
+    }
     const fn verb(self) -> &'static str {
         match self {
             Self::Archive => "archive",
@@ -207,26 +259,66 @@ async fn single_details(client: &LinearClient, id: &str) -> Result<Details, Erro
         .await?
         .ok_or_else(|| Error::not_found("Issue", id))
 }
-/// Archives, unarchives or deletes issue `id`; `true` when Linear reports success.
-async fn mutate(client: &LinearClient, id: &str, mode: Mode) -> Result<bool, RequestError> {
-    let variables = IdVariables { id: id.to_owned() };
-    Ok(match mode {
-        Mode::Archive => {
-            let data: ArchiveIssue = client.mutate(variables).await?;
+/// The write of one issue, through its hooks and waiting for the rest of
+/// the command's.
+enum Pending {
+    Archive(hook::Pending<ArchiveIssue>),
+    Unarchive(hook::Pending<UnarchiveIssue>),
+    Delete(hook::Pending<DeleteIssue>),
+}
+/// The write of one issue, approved.
+enum Write {
+    Archive(Prepared<ArchiveIssue>),
+    Unarchive(Prepared<UnarchiveIssue>),
+    Delete(Prepared<DeleteIssue>),
+}
+impl Pending {
+    /// Runs the hooks on `mode`'s write of issue `id`.
+    fn add(batch: &mut Batch<'_>, mode: Mode, id: &str) -> Result<Self> {
+        let variables = IdVariables { id: id.to_owned() };
+        Ok(match mode {
+            Mode::Archive => Self::Archive(batch.add::<ArchiveIssue>(variables)?),
+            Mode::Unarchive => Self::Unarchive(batch.add::<UnarchiveIssue>(variables)?),
+            Mode::Delete => Self::Delete(batch.add::<DeleteIssue>(variables)?),
+        })
+    }
+    fn approve(self, approval: &Approval) -> Write {
+        match self {
+            Self::Archive(pending) => Write::Archive(pending.approve(approval)),
+            Self::Unarchive(pending) => Write::Unarchive(pending.approve(approval)),
+            Self::Delete(pending) => Write::Delete(pending.approve(approval)),
+        }
+    }
+}
+impl Write {
+    const fn mode(&self) -> Mode {
+        match self {
+            Self::Archive(_) => Mode::Archive,
+            Self::Unarchive(_) => Mode::Unarchive,
+            Self::Delete(_) => Mode::Delete,
+        }
+    }
+}
+/// Sends `write`; `true` when Linear reports success.
+async fn mutate(client: &LinearClient, write: Write) -> Result<bool, RequestError> {
+    Ok(match write {
+        Write::Archive(write) => {
+            let data: ArchiveIssue = client.mutate(write).await?;
             data.issue_archive.success
         }
-        Mode::Unarchive => {
-            let data: UnarchiveIssue = client.mutate(variables).await?;
+        Write::Unarchive(write) => {
+            let data: UnarchiveIssue = client.mutate(write).await?;
             data.issue_unarchive.success
         }
-        Mode::Delete => {
-            let data: DeleteIssue = client.mutate(variables).await?;
+        Write::Delete(write) => {
+            let data: DeleteIssue = client.mutate(write).await?;
             data.issue_delete.success
         }
     })
 }
-async fn submit_single(client: &LinearClient, id: &str, mode: Mode) -> Result<(), Error> {
-    let success = mutate(client, id, mode)
+async fn submit_single(client: &LinearClient, id: &str, write: Write) -> Result<(), Error> {
+    let mode = write.mode();
+    let success = mutate(client, write)
         .await
         .map_err(|failure| failure.or_not_found("Issue", id))?;
     if !success {
@@ -268,7 +360,8 @@ async fn look_up_item(
             },
             original: target.original,
             item: Listed {
-                id,
+                // Where the issue is now, as hooks see it.
+                id: details.identifier.clone(),
                 state: details.state,
             },
         }),
@@ -278,12 +371,18 @@ async fn look_up_item(
 }
 
 /// Archives, unarchives or deletes one looked-up issue; an issue the mode
-/// [leaves](Mode::leaves) as it is succeeds with no request.
-async fn apply_item(client: &LinearClient, found: Found<Listed>, mode: Mode) -> BulkResult {
-    if mode.leaves(found.item.state) {
+/// [leaves](Mode::leaves) as it is has no write, and succeeds with no
+/// request.
+async fn apply_item(
+    client: &LinearClient,
+    found: Found<Listed>,
+    write: Option<Write>,
+) -> BulkResult {
+    let Some(write) = write else {
         return found.result(Ok(()));
-    }
-    let outcome = match mutate(client, &found.item.id, mode).await {
+    };
+    let mode = write.mode();
+    let outcome = match mutate(client, write).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(Error::new(format!("{} operation failed", mode.title()))),
         Err(failure) => Err(Error::from(failure)),

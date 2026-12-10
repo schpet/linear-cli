@@ -2,13 +2,14 @@
 use chrono::{DateTime, Local, Utc};
 use serde::Serialize;
 
+use crate::cli::HookArgs;
 use crate::cli::project_update::{Health, StatusUpdateArgs, StatusUpdateEdit};
 use crate::cli::values::TextSource;
 use crate::client::LinearClient;
 use crate::commands::relative_time::ago;
 use crate::commands::table::{Cell, Column, Table};
 use crate::commands::text_input;
-use crate::commands::{comment_add, confirm, outcome};
+use crate::commands::{comment_add, confirm, draft, outcome};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
 use crate::graphql::operations::initiative::InitiativeUpdateHealthType;
@@ -20,6 +21,7 @@ use crate::graphql::operations::status_update::{
     ProjectHealthInput, ProjectInput, ProjectPayload, ProjectVariables, StatusUpdateIdVariables,
     UpdateInitiativeUpdate, UpdateProjectUpdate, UpdateUser,
 };
+use crate::hook::{Op, Prepared};
 use crate::platform::prompt::{Choice, Prompter, Text};
 use crate::platform::style;
 use crate::refs::{self, initiative::InitiativeReference, project::ProjectReference};
@@ -57,6 +59,11 @@ fn explicit_body(body: Option<&str>, file: Option<&TextSource>) -> Result<Option
 /// Posts a status update: content from the flags, piped stdin, the editor,
 /// or (with `--interactive`) prompts, after the target is found.
 pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<()> {
+    let op = match target {
+        Target::Project(_) => Op::ProjectUpdateCreate,
+        Target::Initiative(_) => Op::InitiativeUpdateCreate,
+    };
+    crate::hook::preflight(ctx, &args.hook, &[op], &[])?;
     let terminal = ctx.interactive();
     let interactive = ctx.optional_prompts(args.interactive)?;
     let body = match explicit_body(args.body.as_deref(), args.body_file.as_ref())? {
@@ -84,8 +91,11 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
         ),
     };
     let client = ctx.client()?;
-    // Content typed on the terminal is confirmed, naming the target.
-    let asks = !args.confirm.yes && (interactive || (body.is_none() && terminal));
+    // Content typed on the terminal is confirmed, naming the target;
+    // --dry-run asks nothing.
+    let asks =
+        !args.confirm.yes && !args.hook.dry_run && (interactive || (body.is_none() && terminal));
+    let given = body.is_some();
     let (id, shown) = ctx.spin(true, async {
         let (id, shown) = match &reference {
             Reference::Project(reference) => {
@@ -120,9 +130,11 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
         };
         Ok::<_, Error>((id, shown))
     })?;
-    let (body, health, typed) = if interactive {
-        let (body, health) = prompt(ctx, &ctx.prompter()?, body, args.health)?;
-        (body, health, true)
+    // `typed`: asked for on the terminal, so confirmed; `drafted`: text
+    // the user typed, which is saved if the hooks stop it.
+    let (body, health, typed, drafted) = if interactive {
+        let (body, health, drafted) = prompt(ctx, &ctx.prompter()?, body, args.health)?;
+        (body, health, true, drafted)
     } else if body.is_none() && terminal {
         ctx.eprint("Opening editor for the update content...\n")?;
         let Some(body) = text_input::edited_markdown(&ctx.edit_text("")?) else {
@@ -133,11 +145,12 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
             Some(health) => Some(health),
             None => ask_health(&ctx.prompter()?)?,
         };
-        (Some(body), health, true)
+        (Some(body), health, true, true)
     } else {
-        (body, args.health, false)
+        (body, args.health, false, false)
     };
     if typed
+        && !args.hook.dry_run
         && !confirm::proceed(
             ctx,
             args.confirm.yes,
@@ -150,7 +163,14 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
         return Ok(());
     }
     let body = body.filter(|body| !body.trim().is_empty());
-    let created = ctx.spin(true, submit(client, target, &id, body, health))?;
+    // Text typed in the editor or at the prompts is saved if the hooks stop it.
+    let typed_body = body.clone().filter(|_| drafted && !given);
+    let Some(write) = prepare_create(ctx, &args.hook, target, id, body, health)
+        .map_err(|error| rescue(error, typed_body.as_deref()))?
+    else {
+        return Ok(());
+    };
+    let created = ctx.spin(true, submit(client, write))?;
     let mut output = outcome::done(
         "Created",
         "status update for",
@@ -169,23 +189,61 @@ struct Created {
     url: String,
 }
 
-async fn submit(
-    client: &LinearClient,
+/// `error`, with `typed`, the body the user typed, saved and named in its hint.
+fn rescue(error: Error, typed: Option<&str>) -> Error {
+    match typed {
+        Some(body) => draft::rescue(error, body, draft::Kind::StatusUpdate),
+        None => error,
+    }
+}
+
+/// A new status update that passed its hooks.
+enum CreateWrite {
+    Project(Prepared<CreateProjectUpdate>),
+    Initiative(Prepared<CreateInitiativeUpdate>),
+}
+
+/// Runs the hooks on the new status update of `target`, whose ID is `id`.
+/// `None` when `--dry-run` printed it instead.
+fn prepare_create(
+    ctx: &Ctx,
+    hook: &HookArgs,
     target: Target<'_>,
-    id: &str,
+    id: String,
     body: Option<String>,
     health: Option<Health>,
-) -> Result<Created> {
-    let (success, created) = match target {
+) -> Result<Option<CreateWrite>> {
+    Ok(match target {
         Target::Project(_) => {
+            let variables = ProjectVariables {
+                input: ProjectInput {
+                    project_id: id,
+                    body,
+                    health: health.map(ProjectHealthInput::from),
+                },
+            };
+            crate::hook::prepare::<CreateProjectUpdate>(ctx, hook, variables)?
+                .map(CreateWrite::Project)
+        }
+        Target::Initiative(_) => {
+            let variables = InitiativeVariables {
+                input: InitiativeInput {
+                    initiative_id: id,
+                    body,
+                    health: health.map(InitiativeHealthInput::from),
+                },
+            };
+            crate::hook::prepare::<CreateInitiativeUpdate>(ctx, hook, variables)?
+                .map(CreateWrite::Initiative)
+        }
+    })
+}
+
+async fn submit(client: &LinearClient, write: CreateWrite) -> Result<Created> {
+    let (success, created) = match write {
+        CreateWrite::Project(write) => {
             let data: CreateProjectUpdate = client
-                .mutate(ProjectVariables {
-                    input: ProjectInput {
-                        project_id: id.to_owned(),
-                        body,
-                        health: health.map(ProjectHealthInput::from),
-                    },
-                })
+                .mutate(write)
                 .await
                 .map_err(|failure| failure.into_create_error("status update"))?;
             let payload = data.project_update_create;
@@ -199,15 +257,9 @@ async fn submit(
                 },
             )
         }
-        Target::Initiative(_) => {
+        CreateWrite::Initiative(write) => {
             let data: CreateInitiativeUpdate = client
-                .mutate(InitiativeVariables {
-                    input: InitiativeInput {
-                        initiative_id: id.to_owned(),
-                        body,
-                        health: health.map(InitiativeHealthInput::from),
-                    },
-                })
+                .mutate(write)
                 .await
                 .map_err(|failure| failure.into_create_error("status update"))?;
             let payload = data.initiative_update_create;
@@ -258,18 +310,27 @@ pub enum Kind {
 /// Edits a status update: what the flags give, else piped stdin, else the
 /// current text in the editor. `--health` alone changes only the health.
 pub fn edit(ctx: &Ctx, kind: Kind, args: &StatusUpdateEdit) -> Result<()> {
+    let op = match kind {
+        Kind::Project => Op::ProjectUpdateUpdate,
+        Kind::Initiative => Op::InitiativeUpdateUpdate,
+    };
+    crate::hook::preflight(ctx, &args.hook, &[op], &[])?;
     let id = args.update_id.as_str();
-    let body = match (
+    let (body, typed) = match (
         explicit_body(args.body.as_deref(), args.body_file.as_ref())?,
         args.health,
     ) {
-        (Some(body), _) => Some(body),
-        (None, Some(_)) => None,
-        (None, None) if !ctx.stdin_tty() => Some(
-            text_input::read_stdin(std::io::stdin().lock())?.ok_or_else(|| {
-                Error::invalid("No update body given")
-                    .with_hint("Pass --body, --body-file or --health, or pipe the text on stdin.")
-            })?,
+        (Some(body), _) => (Some(body), false),
+        (None, Some(_)) => (None, false),
+        (None, None) if !ctx.stdin_tty() => (
+            Some(
+                text_input::read_stdin(std::io::stdin().lock())?.ok_or_else(|| {
+                    Error::invalid("No update body given").with_hint(
+                        "Pass --body, --body-file or --health, or pipe the text on stdin.",
+                    )
+                })?,
+            ),
+            false,
         ),
         (None, None) => {
             if !ctx.interactive() {
@@ -283,15 +344,22 @@ pub fn edit(ctx: &Ctx, kind: Kind, args: &StatusUpdateEdit) -> Result<()> {
                 ctx,
                 &existing,
                 args.confirm.yes,
+                args.hook.dry_run,
                 "Save the edited update?",
             )? {
-                Some(body) => Some(body),
+                Some(body) => (Some(body), true),
                 None => return Ok(()),
             }
         }
     };
+    let typed_body = body.clone().filter(|_| typed);
+    let Some(write) = prepare_edit(ctx, &args.hook, kind, id, body, args.health)
+        .map_err(|error| rescue(error, typed_body.as_deref()))?
+    else {
+        return Ok(());
+    };
     let client = ctx.client()?;
-    let edited = ctx.spin(true, submit_edit(client, kind, id, body, args.health))?;
+    let edited = ctx.spin(true, submit_edit(client, id, write))?;
     let mut output = outcome::done(
         "Updated",
         "status update for",
@@ -319,32 +387,56 @@ async fn existing_body(client: &LinearClient, kind: Kind, id: &str) -> Result<St
     found.map_err(|failure| failure.or_not_found("Status update", id))
 }
 
-async fn submit_edit(
-    client: &LinearClient,
+/// An edit of a status update that passed its hooks.
+enum EditWrite {
+    Project(Prepared<UpdateProjectUpdate>),
+    Initiative(Prepared<UpdateInitiativeUpdate>),
+}
+
+/// Runs the hooks on the edit of status update `id`. `None` when
+/// `--dry-run` printed it instead.
+fn prepare_edit(
+    ctx: &Ctx,
+    hook: &HookArgs,
     kind: Kind,
     id: &str,
     body: Option<String>,
     health: Option<Health>,
-) -> Result<Created> {
-    let sent = match kind {
-        Kind::Project => client
-            .mutate::<UpdateProjectUpdate, _>(ProjectEditVariables {
+) -> Result<Option<EditWrite>> {
+    Ok(match kind {
+        Kind::Project => {
+            let variables = ProjectEditVariables {
                 id: id.to_owned(),
                 input: ProjectEditInput {
                     body,
                     health: health.map(ProjectHealthInput::from),
                 },
-            })
-            .await
-            .map(|data| project_result(data.project_update_update)),
-        Kind::Initiative => client
-            .mutate::<UpdateInitiativeUpdate, _>(InitiativeEditVariables {
+            };
+            crate::hook::prepare::<UpdateProjectUpdate>(ctx, hook, variables)?
+                .map(EditWrite::Project)
+        }
+        Kind::Initiative => {
+            let variables = InitiativeEditVariables {
                 id: id.to_owned(),
                 input: InitiativeEditInput {
                     body,
                     health: health.map(InitiativeHealthInput::from),
                 },
-            })
+            };
+            crate::hook::prepare::<UpdateInitiativeUpdate>(ctx, hook, variables)?
+                .map(EditWrite::Initiative)
+        }
+    })
+}
+
+async fn submit_edit(client: &LinearClient, id: &str, write: EditWrite) -> Result<Created> {
+    let sent = match write {
+        EditWrite::Project(write) => client
+            .mutate(write)
+            .await
+            .map(|data| project_result(data.project_update_update)),
+        EditWrite::Initiative(write) => client
+            .mutate(write)
             .await
             .map(|data| initiative_result(data.initiative_update_update)),
     };
@@ -386,19 +478,20 @@ fn initiative_result(payload: InitiativePayload) -> (bool, Created) {
     )
 }
 
-/// Asks for the health and the content the flags left out.
+/// Asks for the health and the content the flags left out, and whether that
+/// content was typed (inline or in the editor) rather than read from a file.
 fn prompt(
     ctx: &Ctx,
     prompter: &Prompter<'_>,
     body: Option<String>,
     health: Option<Health>,
-) -> Result<(Option<String>, Option<Health>)> {
+) -> Result<(Option<String>, Option<Health>, bool)> {
     let health = match health {
         Some(health) => Some(health),
         None => ask_health(prompter)?,
     };
     if body.is_some() {
-        return Ok((body, health));
+        return Ok((body, health, false));
     }
     let method = prompter.select(
         "Content:",
@@ -409,6 +502,7 @@ fn prompt(
             Choice::new("Read from file", Content::File),
         ],
     )?;
+    let typed = matches!(method, Content::Inline | Content::Editor);
     let body = match method {
         Content::Skip => None,
         Content::Inline => {
@@ -431,7 +525,7 @@ fn prompt(
             body
         }
     };
-    Ok((body, health))
+    Ok((body, health, typed))
 }
 
 /// The health of a new update. Linear has no "no health" for an update, so

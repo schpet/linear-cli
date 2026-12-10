@@ -2,7 +2,8 @@
 use serde_json::{Value, json};
 
 use crate::issue_vcs::{git_on, jj_refs};
-use crate::support::{Cli, MockLinear, nodes, png};
+use crate::status_update::{only_draft, sandbox_tmp};
+use crate::support::{Cli, MockLinear, hooks, nodes, png};
 use crate::team::{resolve_vars, resolved};
 
 const DOC_ID: &str = "00000000-0000-4000-9000-000000000051";
@@ -376,7 +377,7 @@ fn update_without_fields_fails_before_any_request() {
 #[test]
 fn update_metadata_skips_the_inline_comment_check() {
     let api = MockLinear::start();
-    api.on("UpdateDocument", written("UpdateDocument"));
+    found(&api).on("UpdateDocument", written("UpdateDocument"));
     Cli::for_api(&api)
         .run(&[
             "document", "update", SLUG, "--title", "Renamed", "--icon", "📄",
@@ -385,7 +386,7 @@ fn update_metadata_skips_the_inline_comment_check() {
         .stdout_has("Server title");
     assert_eq!(
         api.variables("UpdateDocument"),
-        json!({ "id": SLUG, "input": { "title": "Renamed", "icon": "📄" } })
+        json!({ "id": DOC_ID, "input": { "title": "Renamed", "icon": "📄" } })
     );
 }
 
@@ -396,7 +397,8 @@ fn update_content_checks_for_inline_comments_first() {
         "id": "old", "quotedText": "quote",
         "resolvedAt": "2024-01-01T00:00:00.000Z", "archivedAt": null
     });
-    api.on("DocumentInlineCommentGuard", guard(json!([resolved_quote])))
+    found(&api)
+        .on("DocumentInlineCommentGuard", guard(json!([resolved_quote])))
         .on("UpdateDocument", written("UpdateDocument"));
     Cli::for_api(&api)
         .file("cwd/body.md", "new body\n")
@@ -404,15 +406,19 @@ fn update_content_checks_for_inline_comments_first() {
         .success();
     assert_eq!(
         api.operations(),
-        ["DocumentInlineCommentGuard", "UpdateDocument"]
+        [
+            "GetDocumentForDelete",
+            "DocumentInlineCommentGuard",
+            "UpdateDocument"
+        ]
     );
     assert_eq!(
         api.variables("DocumentInlineCommentGuard"),
-        json!({ "id": SLUG, "after": null })
+        json!({ "id": DOC_ID, "after": null })
     );
     assert_eq!(
         api.variables("UpdateDocument"),
-        json!({ "id": SLUG, "input": { "content": "new body" } })
+        json!({ "id": DOC_ID, "input": { "content": "new body" } })
     );
 }
 
@@ -422,18 +428,21 @@ fn update_content_refuses_when_inline_comments_would_detach() {
     let active = json!({
         "id": "active", "quotedText": "anchored text", "resolvedAt": null, "archivedAt": null
     });
-    api.on("DocumentInlineCommentGuard", guard(json!([active])));
+    found(&api).on("DocumentInlineCommentGuard", guard(json!([active])));
     Cli::for_api(&api)
         .run(&["document", "update", SLUG, "--content", "new body"])
         .failure()
         .stderr_has("--force");
-    assert_eq!(api.operations(), ["DocumentInlineCommentGuard"]);
+    assert_eq!(
+        api.operations(),
+        ["GetDocumentForDelete", "DocumentInlineCommentGuard"]
+    );
 }
 
 #[test]
 fn update_content_with_force_skips_the_check() {
     let api = MockLinear::start();
-    api.on("UpdateDocument", written("UpdateDocument"));
+    found(&api).on("UpdateDocument", written("UpdateDocument"));
     Cli::for_api(&api)
         .run(&[
             "document",
@@ -446,7 +455,7 @@ fn update_content_with_force_skips_the_check() {
         .success();
     assert_eq!(
         api.variables("UpdateDocument"),
-        json!({ "id": SLUG, "input": { "content": "new body" } })
+        json!({ "id": DOC_ID, "input": { "content": "new body" } })
     );
 }
 
@@ -707,6 +716,14 @@ fn comment_list_stops_on_an_empty_cursor() {
     assert_eq!(api.operations(), ["GetDocumentComments"]);
 }
 
+/// The reply to the lookup that turns `SLUG` into `DOC_ID`.
+fn found(api: &MockLinear) -> &MockLinear {
+    api.on(
+        "GetDocumentForDelete",
+        json!({ "document": { "id": DOC_ID, "slugId": SLUG, "title": "Design notes" } }),
+    )
+}
+
 fn for_edit(content: &str) -> Value {
     json!({ "document": { "id": DOC_ID, "title": "Design notes", "content": content } })
 }
@@ -884,6 +901,9 @@ fn issue_flags_read_at_git_and_at_jj_and_say_so_before_any_request() {
                 "GetIssueForDocumentTarget",
                 json!({ "issue": { "id": "issue-id" } }),
             );
+            if args[1] == "update" {
+                found(&api);
+            }
             match write {
                 Some(operation) => api.on(operation, written(operation)),
                 None => api.on(
@@ -984,7 +1004,7 @@ fn update_edit_unchanged_still_updates_metadata() {
         assert_eq!(api.operations(), ["GetDocumentForEdit", "UpdateDocument"]);
         assert_eq!(
             api.variables("UpdateDocument"),
-            json!({"id": SLUG, "input": input})
+            json!({"id": DOC_ID, "input": input})
         );
         run.stdout_has("Server title");
     }
@@ -1007,7 +1027,7 @@ fn update_edit_blank_still_updates_metadata() {
         assert_eq!(api.operations(), ["GetDocumentForEdit", "UpdateDocument"]);
         assert_eq!(
             api.variables("UpdateDocument"),
-            json!({"id": SLUG, "input": input})
+            json!({"id": DOC_ID, "input": input})
         );
         run.stdout_has("Server title");
     }
@@ -1047,7 +1067,7 @@ fn update_edit_with_metadata_preserves_the_inline_comment_guard() {
             );
             assert_eq!(
                 api.variables("UpdateDocument"),
-                json!({"id": SLUG, "input": {"title": "Renamed", "content": "# Old\nAdded"}})
+                json!({"id": DOC_ID, "input": {"title": "Renamed", "content": "# Old\nAdded"}})
             );
         }
     }
@@ -1070,7 +1090,8 @@ fn update_edit_on_a_terminal_saves_only_when_confirmed() {
 #[test]
 fn update_reads_the_content_from_stdin_with_a_dash() {
     let api = MockLinear::start();
-    api.on("DocumentInlineCommentGuard", guard(json!([])))
+    found(&api)
+        .on("DocumentInlineCommentGuard", guard(json!([])))
         .on("UpdateDocument", written("UpdateDocument"));
     Cli::for_api(&api)
         .stdin(b"piped body\n")
@@ -1086,7 +1107,7 @@ fn update_reads_the_content_from_stdin_with_a_dash() {
         .success();
     assert_eq!(
         api.variables("UpdateDocument"),
-        json!({ "id": SLUG, "input": { "title": "New", "content": "piped body" } })
+        json!({ "id": DOC_ID, "input": { "title": "New", "content": "piped body" } })
     );
 }
 
@@ -1115,6 +1136,53 @@ fn delete_bulk_lists_the_documents_before_deleting_and_skips_missing_ones() {
             "Skipping 1 document that could not be looked up:\n  https://linear.app/acme/issue/ENG-1: ",
         );
     assert_eq!(api.operations(), ["GetDocumentForDelete", "DeleteDocument"]);
+}
+
+/// A bulk dry run prints the writes of the documents it found, and fails
+/// for the missing ones as the real run would.
+#[test]
+fn a_bulk_dry_run_fails_like_the_real_run_for_missing_documents() {
+    let lookups = |api: &MockLinear| {
+        api.on_variables(
+            "GetDocumentForDelete",
+            json!({ "id": "aaa111" }),
+            json!({ "document": { "id": "doc-a", "slugId": "aaa111", "title": "Design notes" } }),
+        )
+        .on_variables(
+            "GetDocumentForDelete",
+            json!({ "id": "bbb222" }),
+            json!({ "document": null }),
+        );
+    };
+    let args = ["document", "delete", "--bulk", "aaa111", "bbb222"];
+    let api = MockLinear::start();
+    lookups(&api);
+    api.on(
+        "DeleteDocument",
+        json!({ "documentDelete": { "success": true } }),
+    );
+    let real = Cli::for_api(&api).run(&[&args[..], &["-y"]].concat());
+    real.not_found();
+
+    let api = MockLinear::start();
+    lookups(&api);
+    let preview = Cli::for_api(&api).run(&[&args[..], &["--dry-run"]].concat());
+    preview
+        .not_found()
+        .stderr_has("Skipping 1 document that could not be found:\n  bbb222: ")
+        .stderr_has("1 document could not be found");
+    hooks::assert_no_writes(&api);
+    let envelopes = serde_json::Deserializer::from_str(&preview.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("envelopes");
+    assert_eq!(
+        envelopes,
+        [
+            json!({ "v": 1, "op": "document.delete", "workspace": null, "id": "doc-a",
+                 "input": {} })
+        ]
+    );
 }
 
 #[test]
@@ -1213,4 +1281,163 @@ fn view_on_a_kitty_terminal_draws_downloaded_pngs() {
         ));
     assert!(run.terminal.contains("\x1b_Ga=t,f=100,"), "{run}");
     assert!(run.stdout.contains('\u{10eeee}'), "{run}");
+}
+
+#[test]
+fn dry_runs_print_each_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "document",
+                "create",
+                "--title",
+                "Plan",
+                "--content",
+                "Body",
+                "--project",
+                PROJECT_ID,
+            ],
+        ),
+        [
+            json!({ "v": 1, "op": "document.create", "workspace": null, "input": {
+            "title": "Plan", "content": "Body", "projectId": PROJECT_ID
+        } })
+        ]
+    );
+    // A slug, a URL and the UUID all name the document by its UUID.
+    for reference in [
+        SLUG,
+        "https://linear.app/acme/document/design-notes-d4b93e3b2695",
+        DOC_ID,
+    ] {
+        if reference != DOC_ID {
+            found(&api);
+        }
+        assert_eq!(
+            hooks::dry_run(
+                &api,
+                &cli,
+                &["document", "update", reference, "--title", "Renamed"]
+            ),
+            [
+                json!({ "v": 1, "op": "document.update", "workspace": null, "id": DOC_ID,
+                     "input": { "title": "Renamed" } })
+            ],
+            "{reference}"
+        );
+    }
+    // No --yes: a dry run asks nothing.
+    api.on(
+        "GetDocumentForDelete",
+        json!({ "document": { "id": DOC_ID, "slugId": SLUG, "title": "Design notes" } }),
+    );
+    assert_eq!(
+        hooks::dry_run(&api, &cli, &["document", "delete", SLUG]),
+        [
+            json!({ "v": 1, "op": "document.delete", "workspace": null, "id": DOC_ID,
+                 "input": {} })
+        ]
+    );
+}
+
+#[test]
+fn a_refusing_check_stops_a_document_write() {
+    let api = MockLinear::start();
+    let cli = hooks::refusing(Cli::for_api(&api), &["document.create"]);
+    cli.run(&[
+        "document",
+        "create",
+        "--title",
+        "Plan",
+        "--project",
+        PROJECT_ID,
+    ])
+    .refused()
+    .stderr_has("gate: Not today");
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn a_refusal_of_the_last_bulk_delete_sends_none() {
+    let api = MockLinear::start();
+    for slug in ["aaa111", "bbb222", "ccc333"] {
+        api.on_variables(
+            "GetDocumentForDelete",
+            json!({ "id": slug }),
+            json!({ "document": { "id": format!("doc-{slug}"), "slugId": slug,
+                                  "title": format!("Doc {slug}") } }),
+        );
+    }
+    let cli = hooks::refusing_when(
+        Cli::for_api(&api),
+        &["document.delete"],
+        "\"id\":\"doc-ccc333\"",
+    );
+    cli.run(&[
+        "document", "delete", "--bulk", "aaa111", "bbb222", "ccc333", "-y",
+    ])
+    .refused()
+    .stderr_has("gate: Not this one");
+    hooks::assert_no_writes(&api);
+}
+
+/// Content typed in the editor survives a refusal of the new document,
+/// saved where the error says.
+#[test]
+fn typed_content_is_saved_when_a_hook_refuses_a_new_document() {
+    let api = MockLinear::start();
+    let (cli, tmp) = sandbox_tmp(hooks::refusing(
+        with_editor(&api, "printf 'Typed body' > \"$1\""),
+        &["document.create"],
+    ));
+    let run = cli.run_tty(
+        &[
+            "document",
+            "create",
+            "-t",
+            "Notes",
+            "--project",
+            PROJECT_ID,
+            "--yes",
+        ],
+        &[],
+    );
+    run.refused().stdout_has("gate: Not today");
+    let (path, text) = only_draft(&tmp);
+    assert_eq!(text, "Typed body");
+    run.stdout_has(&format!(
+        "Your document text is saved in {path}; to try again without retyping it, pass `--content-file {path}`."
+    ));
+    hooks::assert_no_writes(&api);
+}
+
+/// Text edited with `document update --edit` survives a refusal, saved as
+/// it was typed; content given as a flag is not saved.
+#[test]
+fn edited_content_is_saved_when_a_hook_refuses_the_update() {
+    let api = MockLinear::start();
+    api.on("GetDocumentForEdit", for_edit("# Old\n"));
+    let (cli, tmp) = sandbox_tmp(hooks::refusing(
+        with_editor(&api, "printf 'Added\\n' >> \"$1\""),
+        &["document.update"],
+    ));
+    let run = cli.run(&["document", "update", SLUG, "--edit", "--force"]);
+    run.refused().stderr_has("gate: Not today");
+    let (path, text) = only_draft(&tmp);
+    assert_eq!(text, "# Old\nAdded");
+    run.stderr_has(&format!(
+        "Your document text is saved in {path}; to try again without retyping it, pass `--content-file {path}`."
+    ));
+    hooks::assert_no_writes(&api);
+
+    let api = MockLinear::start();
+    found(&api);
+    let (cli, tmp) = sandbox_tmp(hooks::refusing(Cli::for_api(&api), &["document.update"]));
+    cli.run(&["document", "update", SLUG, "--content", "Given", "--force"])
+        .refused();
+    assert_eq!(std::fs::read_dir(&tmp).expect("tmp").count(), 0);
 }

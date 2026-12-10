@@ -51,7 +51,7 @@ fn scopes(config: &HookConfig) -> Vec<(Option<&str>, &Scope)> {
 fn a_problem_stops_the_operations_it_can_be_traced_to() {
     let config = project(
         "[hooks.typo]\non = [\"comment.create\"]\ncheck = \"hooks/typo/run\"\nenabled = true\n\
-         [hooks.rewrite]\non = [\"issue.update\"]\nrewrite = \"hooks/rewrite/run\"\n\
+         [hooks.rewrite]\non = [\"issue.delete\"]\nrewrite = \"hooks/rewrite/run\"\n\
          [hooks.twice]\non = [\"issue.update\", \"issue.update\"]\ncheck = \"hooks/twice/run\"\n\
          [hooks.\"bad id\"]\non = [\"issue.update\"]\ncheck = \"hooks/bad/run\"\n\
          [hooks.no-on]\ncheck = \"hooks/no-on/run\"\n\
@@ -66,7 +66,7 @@ fn a_problem_stops_the_operations_it_can_be_traced_to() {
             (Some("empty"), &Scope::Every),
             (Some("no-on"), &Scope::Every),
             (Some("number"), &Scope::Every),
-            (Some("rewrite"), &Scope::Ops(vec![Op::IssueUpdate])),
+            (Some("rewrite"), &Scope::Ops(vec![Op::IssueDelete])),
             (Some("twice"), &Scope::Ops(vec![Op::IssueUpdate])),
             (Some("typo"), &Scope::Ops(vec![Op::CommentCreate])),
         ]
@@ -175,7 +175,7 @@ fn a_link_to_the_config_directory_is_the_same_directory() {
 #[test]
 fn a_repeated_unknown_operation_is_a_repeat() {
     let config = project(
-        "[hooks.x]\non = [\"comment.create\", \"issue.delete\", \"issue.delete\"]\ncheck = \"hooks/x/run\"\n",
+        "[hooks.x]\non = [\"comment.create\", \"issue.fly\", \"issue.fly\"]\ncheck = \"hooks/x/run\"\n",
     );
     assert!(config.hooks.is_empty());
     assert_eq!(
@@ -189,17 +189,18 @@ fn a_repeated_unknown_operation_is_a_repeat() {
     );
     // The note names it once.
     assert_eq!(config.notes.len(), 1);
-    assert_eq!(config.notes[0].matches("issue.delete").count(), 1);
+    assert_eq!(config.notes[0].matches("issue.fly").count(), 1);
 }
 
 #[test]
-fn a_rewrite_runs_on_comments_and_new_issues_but_not_updates() {
+fn a_rewrite_runs_only_on_writes_that_send_markdown() {
     let config = project(
         "[hooks.comment]\non = [\"comment.create\"]\nrewrite = \"hooks/comment/run\"\n\
          [hooks.create]\non = [\"issue.create\"]\nrewrite = \"hooks/create/run\"\n\
          [hooks.both]\non = [\"issue.create\", \"comment.create\"]\nrewrite = \"hooks/both/run\"\n\
-         [hooks.later]\non = [\"issue.create\", \"issue.delete\"]\nrewrite = \"hooks/later/run\"\n\
-         [hooks.update]\non = [\"comment.create\", \"issue.update\"]\nrewrite = \"hooks/update/run\"\n",
+         [hooks.later]\non = [\"issue.create\", \"issue.fly\"]\nrewrite = \"hooks/later/run\"\n\
+         [hooks.prose]\non = [\"document.update\", \"issue.update\", \"initiative-update.create\"]\nrewrite = \"hooks/prose/run\"\n\
+         [hooks.update]\non = [\"comment.create\", \"project.delete\", \"issue.delete\"]\nrewrite = \"hooks/update/run\"\n",
     );
     let runs = config
         .hooks
@@ -213,18 +214,49 @@ fn a_rewrite_runs_on_comments_and_new_issues_but_not_updates() {
             ("comment", vec![Op::CommentCreate]),
             ("create", vec![Op::IssueCreate]),
             ("later", vec![Op::IssueCreate]),
+            (
+                "prose",
+                vec![
+                    Op::IssueUpdate,
+                    Op::DocumentUpdate,
+                    Op::InitiativeUpdateCreate
+                ]
+            ),
         ]
     );
-    // An update anywhere in `on` stops every operation the hook names.
+    // A check-only operation anywhere in `on` stops every operation the
+    // hook names.
     assert_eq!(
         scopes(&config),
         [(
             Some("update"),
-            &Scope::Ops(vec![Op::IssueUpdate, Op::CommentCreate])
+            &Scope::Ops(vec![Op::IssueDelete, Op::CommentCreate, Op::ProjectDelete])
         )]
     );
     assert_eq!(
         config.problems[0].message,
-        "invalid config file /repo/.linear.toml: [hooks.update]: a rewrite can only be on `comment.create` and `issue.create`"
+        "invalid config file /repo/.linear.toml: [hooks.update]: `issue.delete` and `project.delete` can only be checked, not rewritten"
+    );
+    let hint = &config.problems[0].hint;
+    for op in Op::ALL {
+        assert_eq!(
+            hint.contains(&format!("`{op}`")),
+            op.rewritable(),
+            "{op}: {hint}"
+        );
+    }
+}
+
+/// The trust digest hashes `ops()`, operations in `Op` order, so a hook
+/// approved by an earlier version keeps its approval only while the
+/// operations it knew keep their names and their order.
+#[test]
+fn a_hooks_operations_keep_their_names_and_order() {
+    let config = project(
+        "[hooks.credit]\non = [\"comment.create\", \"issue.update\", \"issue.create\"]\nrewrite = \"hooks/credit/run\"\n",
+    );
+    assert_eq!(
+        config.hooks[0].ops(),
+        "issue.create, issue.update, comment.create"
     );
 }

@@ -8,17 +8,16 @@ use crate::graphql::operations::comment::{
     CommentForDelete, DeleteComment, DeleteCommentVariables, GetCommentForDelete,
     GetCommentVariables,
 };
+use crate::hook::Op;
 use crate::platform::terminal_text::single_line;
-use crate::refs::{reject_comment_url, reject_linear_url};
 
 pub fn run(ctx: &Ctx, args: &IssueCommentDelete) -> Result<()> {
     delete(ctx, args).context("Failed to delete comment")
 }
 
 fn delete(ctx: &Ctx, args: &IssueCommentDelete) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::CommentDelete], &[])?;
     let id = &args.comment_id;
-    reject_comment_url(id)?;
-    reject_linear_url(id, "a comment UUID")?;
     let client = ctx.client()?;
     let data: GetCommentForDelete = ctx
         .spin(true, client.query(GetCommentVariables { id: id.clone() }))
@@ -26,13 +25,14 @@ fn delete(ctx: &Ctx, args: &IssueCommentDelete) -> Result<()> {
     let comment = data
         .comment
         .ok_or_else(|| Error::not_found("Comment", id))?;
-    if !confirm::proceed(ctx, args.confirm.yes, &question(&comment))? {
+    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question(&comment))? {
         return Ok(());
     }
-    let result: DeleteComment = ctx.spin(
-        true,
-        client.mutate(DeleteCommentVariables { id: id.clone() }),
-    )?;
+    let variables = DeleteCommentVariables { id: id.clone() };
+    let Some(write) = crate::hook::prepare::<DeleteComment>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let result: DeleteComment = ctx.spin(true, client.mutate(write))?;
     if !result.comment_delete.success {
         return Err(Error::new("Linear did not delete the comment"));
     }

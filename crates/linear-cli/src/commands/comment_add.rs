@@ -13,8 +13,11 @@ use crate::graphql::operations::comment::{
     DocumentCommentTargetVariables, GetCommentVariables, GetDocumentCommentTarget, GetReplyParent,
     ReplyParent,
 };
-use crate::hook::Prepared;
-use crate::refs::{is_linear_uuid, reject_comment_url, reject_linear_url};
+use std::path::PathBuf;
+
+use crate::commands::upload::{self, PreparedFile};
+use crate::graphql::operations::upload::FileUpload;
+use crate::hook::{Batch, Prepared};
 
 /// Linear requires exactly one target even for replies.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -75,12 +78,14 @@ pub fn require_editor(ctx: &Ctx) -> Result<()> {
 }
 
 /// The body written in the editor, starting from `initial`, once the user
-/// confirms `question` (or passed `yes`). `None` when the editor is left
-/// empty or unchanged, or the user declines; that is already reported.
+/// confirms `question`; `yes` (`--yes`) or `dry_run` (`--dry-run`, which
+/// sends nothing) skip the question. `None` when the editor is left empty
+/// or unchanged, or the user declines; that is already reported.
 pub fn write_in_editor(
     ctx: &Ctx,
     initial: &str,
     yes: bool,
+    dry_run: bool,
     question: &str,
 ) -> Result<Option<String>> {
     let Some(body) = text_input::edited_markdown(&ctx.edit_text(initial)?) else {
@@ -89,28 +94,13 @@ pub fn write_in_editor(
         return Ok(None);
     };
     if Some(&body) == text_input::edited_markdown(initial).as_ref() {
-        ctx.print(outcome::NO_CHANGES)?;
+        outcome::unchanged(ctx, dry_run, outcome::NO_CHANGES)?;
         return Ok(None);
     }
-    if !confirm::proceed(ctx, yes, question)? {
+    if !confirm::proceed(ctx, yes || dry_run, question)? {
         return Ok(None);
     }
     Ok(Some(body))
-}
-
-/// Checks `--reply-to` before anything is looked up: a pasted comment link
-/// gets the specific explanation, any other Linear URL the general one, and
-/// anything else that is not a UUID is refused.
-pub fn check_parent(parent_id: Option<&str>) -> Result<()> {
-    if let Some(parent) = parent_id {
-        reject_comment_url(parent)?;
-        reject_linear_url(parent, "the UUID of the comment to reply to")?;
-        if !is_linear_uuid(parent) {
-            return Err(Error::invalid(format!("Not a comment UUID: {parent}"))
-                .with_hint("--reply-to takes the UUID of the top-level comment to reply to, as `comment list --json` shows it."));
-        }
-    }
-    Ok(())
 }
 
 /// The comment `--reply-to` names, looked up before anything is typed so
@@ -186,7 +176,7 @@ pub fn question(target: &str, parent_id: Option<&str>) -> String {
     format!("Post this {what} on {target}?")
 }
 
-/// Build the mutation input, with `parent_id` already checked by [`check_parent`].
+/// Build the mutation input, with `parent_id` a UUID, as `--reply-to` is parsed.
 pub fn build_input(
     target: CommentTarget,
     body: String,
@@ -213,21 +203,45 @@ pub fn build_input(
     input
 }
 
-/// Runs the hooks on `input`, a comment without attachments. `None` when
-/// `--dry-run` printed it instead. When they stop a body the user `typed`,
-/// it is saved first, as it was before any rewrite, and the error says
-/// where.
+/// A comment that passed its hooks, and the uploads of the files whose
+/// links it gets once they are sent.
+pub struct CommentWrite {
+    pub comment: Prepared<AddComment>,
+    pub uploads: Vec<(PathBuf, PreparedFile, Prepared<FileUpload>)>,
+}
+
+/// Runs the hooks on the upload of each of `files`, then on `input`, the
+/// comment without their links. `None` when `--dry-run` printed them
+/// instead. When the hooks stop a body the user `typed`, it is saved first,
+/// as it was before any rewrite, and the error says where.
 pub fn prepare(
     ctx: &Ctx,
     hook: &HookArgs,
     input: CommentCreateInput,
     source: draft::Source,
-) -> Result<Option<Prepared<AddCommentVariables>>> {
+    files: Vec<(PathBuf, PreparedFile)>,
+) -> Result<Option<CommentWrite>> {
     let typed = match source {
         draft::Source::Typed => Some(input.body.clone()),
         draft::Source::Given => None,
     };
-    crate::hook::prepare(ctx, hook, AddCommentVariables { input }).map_err(|error| match &typed {
+    let run = || {
+        let mut batch = Batch::new(ctx, hook)?;
+        let mut uploads = Vec::new();
+        for (path, file) in files {
+            let pending = batch.add::<FileUpload>(upload::variables(&file))?;
+            uploads.push((path, file, pending));
+        }
+        let comment = batch.add::<AddComment>(AddCommentVariables { input })?;
+        Ok(batch.finish()?.map(|approval| CommentWrite {
+            comment: comment.approve(&approval),
+            uploads: uploads
+                .into_iter()
+                .map(|(path, file, pending)| (path, file, pending.approve(&approval)))
+                .collect(),
+        }))
+    };
+    run().map_err(|error| match &typed {
         Some(body) => draft::rescue(error, body, draft::Kind::Comment),
         None => error,
     })
@@ -237,11 +251,10 @@ pub fn prepare(
 /// Linear says the comment may already exist; nothing is retried.
 pub async fn create(
     client: &LinearClient,
-    write: Prepared<AddCommentVariables>,
+    write: Prepared<AddComment>,
 ) -> Result<CreatedComment, Error> {
-    let variables = write.into_inner();
-    let issue_id = variables.input.issue_id.clone();
-    let result: Result<AddComment, _> = client.mutate(variables).await;
+    let issue_id = write.variables().input.issue_id.clone();
+    let result = client.mutate(write).await;
     let result = match result {
         Ok(result) => result,
         Err(failure) => {

@@ -232,20 +232,24 @@ pub enum RootCommand {
 
 /// The `--dry-run` long help of a comment command that takes --attach: the
 /// [`HookArgs`] text, and what happens to the files.
-pub(crate) const DRY_RUN_WITH_ATTACH: &str = "Run the pre-write hooks and print the write as JSON instead of sending it\n\n\
-Nothing is uploaded or changed. The output is the write as it would be sent, after any rewrites, \
-which is what the checks saw: {\"v\":1,\"op\":…,\"workspace\":…,\"input\":{…}}. The links of files \
-from --attach are added only when the comment is sent, so they are not in it.";
+pub(crate) const DRY_RUN_WITH_ATTACH: &str = "Run the pre-write hooks and print the writes as JSON instead of sending them\n\n\
+Nothing is uploaded or changed, and nothing asks for confirmation. The output is one JSON \
+envelope per write, in the order the writes would be sent, after any rewrites, which is what the \
+checks saw: {\"v\":1,\"op\":…,\"workspace\":…,\"input\":{…}}. With --attach, a file.upload \
+envelope for each file comes first, then the comment.create. The links of the files are added only \
+when the comment is sent, so they are not in it.";
 
 /// The flags of a command whose writes pre-write hooks check.
 #[derive(Debug, Args)]
 pub struct HookArgs {
-    /// Run the pre-write hooks and print the write as JSON instead of sending it
+    /// Run the pre-write hooks and print the writes as JSON instead of sending them
     ///
-    /// Nothing is uploaded or changed. The output is the write as it would
-    /// be sent, after any rewrites, which is what the checks saw:
+    /// Nothing is uploaded or changed, and nothing asks for confirmation.
+    /// The output is one JSON envelope per write, in the order the writes
+    /// would be sent, after any rewrites, which is what the checks saw:
     /// {"v":1,"op":…,"workspace":…,"input":{…}}, with "id" before "input"
-    /// for an update.
+    /// for an update. A command with nothing to change prints none and says
+    /// so on stderr.
     #[arg(long)]
     pub dry_run: bool,
     /// Do not run this pre-write hook for this write; repeatable

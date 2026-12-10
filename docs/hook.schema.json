@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "linear hook input",
-  "description": "The write a command proposes, which a pre-write hook reads on stdin. A rewrite prints `#/$defs/CommentRewrite` for a comment or `#/$defs/IssueCreateRewrite` for a new issue, or nothing to leave the write unchanged.",
+  "description": "The write a command proposes, which a pre-write hook reads on stdin: one per mutation the command sends. Each operation's description names what a rewrite of it prints, under `$defs`, or says it can only be checked; a rewrite prints nothing to leave the write unchanged.",
   "type": "object",
   "oneOf": [
     {
@@ -23,7 +23,8 @@
           "description": "The workspace the command logs in with, or null when it uses an API key directly"
         },
         "input": {
-          "$ref": "#/$defs/IssueCreateInput"
+          "$ref": "#/$defs/IssueCreateInput",
+          "description": "The issue to create"
         }
       },
       "required": [
@@ -31,7 +32,8 @@
         "op",
         "workspace",
         "input"
-      ]
+      ],
+      "description": "Rewrite: `#/$defs/IssueCreateRewrite`."
     },
     {
       "type": "object",
@@ -56,7 +58,8 @@
           "description": "The issue being updated, as an identifier like ENG-123"
         },
         "input": {
-          "$ref": "#/$defs/IssueUpdateInput"
+          "$ref": "#/$defs/IssueUpdateInput",
+          "description": "The fields to change"
         }
       },
       "required": [
@@ -65,7 +68,116 @@
         "workspace",
         "id",
         "input"
-      ]
+      ],
+      "description": "Rewrite: `#/$defs/IssueUpdateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "issue.archive"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The issue to archive, as an identifier like ENG-123"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "issue.unarchive"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The issue to unarchive, as an identifier like ENG-123"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only. Linear also restores an issue from the trash this way."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "issue.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The issue to delete, as an identifier like ENG-123"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
     },
     {
       "type": "object",
@@ -86,7 +198,8 @@
           "description": "The workspace the command logs in with, or null when it uses an API key directly"
         },
         "input": {
-          "$ref": "#/$defs/CommentCreateInput"
+          "$ref": "#/$defs/CommentCreateInput",
+          "description": "The comment to add"
         }
       },
       "required": [
@@ -94,7 +207,1131 @@
         "op",
         "workspace",
         "input"
-      ]
+      ],
+      "description": "Rewrite: `#/$defs/CommentRewrite`. Also the comment `issue attach --comment` adds with its attachment."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "comment.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The comment's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/CommentUpdateInput",
+          "description": "The new text"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/CommentUpdateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "comment.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The comment's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "comment.resolve"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The UUID of the thread's top-level comment"
+        },
+        "input": {
+          "$ref": "#/$defs/ResolveInput",
+          "description": "The reply that resolves it, if any"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "comment.unresolve"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The UUID of the thread's top-level comment"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "issue-relation.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/RelationInput",
+          "description": "The relation to add"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "issue-relation.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The relation's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/AttachmentProposal",
+          "description": "The attachment to add to an issue's sidebar"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only. A comment the attachment carries is also a `comment.create`, which rewrites it."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.link"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/AttachmentLinkInput",
+          "description": "The link to add to an issue's sidebar"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "file.upload"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/FileUploadInput",
+          "description": "The file to upload"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only. The file is sent once every write of the command passed."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "document.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/DocumentCreateInput",
+          "description": "The document to create"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/DocumentCreateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "document.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The document's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/DocumentUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/DocumentUpdateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "document.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The document's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "project.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/ProjectCreateInput",
+          "description": "The project to create"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/ProjectCreateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "project.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The project's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/ProjectUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/ProjectUpdateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "project.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The project's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "project-update.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/ProjectInput",
+          "description": "The status update to post"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/ProjectUpdateCreateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "project-update.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The status update's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/ProjectEditInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/ProjectUpdateUpdateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "milestone.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/ProjectMilestoneCreateInput",
+          "description": "The milestone to create"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/MilestoneCreateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "milestone.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The milestone's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/ProjectMilestoneUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/MilestoneUpdateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "milestone.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The milestone's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/InitiativeCreateInput",
+          "description": "The initiative to create"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The initiative's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/InitiativeUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative.archive"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The initiative's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative.unarchive"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The initiative's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The initiative's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative-project.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/InitiativeToProjectCreateInput",
+          "description": "The link to add"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative-project.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The link's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative-update.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/InitiativeInput",
+          "description": "The status update to post"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/InitiativeUpdateCreateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "initiative-update.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The status update's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/InitiativeEditInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Rewrite: `#/$defs/InitiativeUpdateUpdateRewrite`."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "label.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/IssueLabelCreateInput",
+          "description": "The label to create"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "label.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The label's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "team.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/TeamCreateInput",
+          "description": "The team to create"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "team.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The team's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
     }
   ],
   "$defs": {
@@ -324,6 +1561,10 @@
         }
       }
     },
+    "NoInput": {
+      "type": "object",
+      "description": "Empty: the write names its target under `id`."
+    },
     "CommentCreateInput": {
       "type": "object",
       "properties": {
@@ -372,6 +1613,775 @@
       ],
       "description": "The comment the command proposes: its Markdown body, without the links of files attached to it, and the one thing it is on. `issueId` is an identifier like ENG-123; a project, initiative or document target, `parentId` (the top-level comment a reply answers) and `id` are UUIDs."
     },
+    "CommentUpdateInput": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "The comment's new Markdown body."
+    },
+    "ResolveInput": {
+      "type": "object",
+      "properties": {
+        "resolvingCommentId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The UUID of the reply that resolves the thread"
+        }
+      },
+      "description": "The reply that resolves a thread, if the command names one."
+    },
+    "RelationInput": {
+      "type": "object",
+      "properties": {
+        "issueId": {
+          "type": "string"
+        },
+        "relatedIssueId": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "description": "One of `blocks`, `duplicate`, `related`, `similar`, or a value Linear adds later"
+        }
+      },
+      "required": [
+        "issueId",
+        "relatedIssueId",
+        "type"
+      ],
+      "description": "The relation the command proposes: `issueId` relates to `relatedIssueId` as `type`, both as Linear UUIDs."
+    },
+    "AttachmentProposal": {
+      "type": "object",
+      "properties": {
+        "issueId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The URL, when the command knows it"
+        },
+        "urlFromUpload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileUploadInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The upload whose asset URL the attachment gets: the `file.upload` of the same command with these fields"
+        },
+        "commentBody": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Markdown of the comment Linear adds with the attachment"
+        }
+      },
+      "required": [
+        "issueId",
+        "title"
+      ],
+      "description": "The attachment the command proposes. Its URL is either `url`, or the asset URL Linear gives the file in `urlFromUpload` once it is uploaded. `issueId` is a Linear UUID."
+    },
+    "FileUploadInput": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "makePublic": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "filename",
+        "contentType",
+        "size"
+      ],
+      "description": "The file the command proposes to upload: its name, MIME type and size in bytes, and whether its URL works without signing in. The bytes are not part of the write."
+    },
+    "AttachmentLinkInput": {
+      "type": "object",
+      "properties": {
+        "issueId": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "issueId",
+        "url"
+      ],
+      "description": "The link the command proposes. `issueId` is a Linear UUID."
+    },
+    "DocumentCreateInput": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issueId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "initiativeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cycleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "releaseId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "description": "The document the command proposes to create: its title, Markdown `content` when the command sends one, and the one thing it is attached to. References are Linear UUIDs."
+    },
+    "DocumentUpdateInput": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issueId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "initiativeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cycleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "releaseId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "description": "The document fields the command changes; an omitted field is left as it is. References are Linear UUIDs."
+    },
+    "ProjectCreateInput": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The UUID the command chose for the new project, so a write that\nlinks it can be checked before the project exists."
+        },
+        "name": {
+          "type": "string"
+        },
+        "teamIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "statusId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "targetDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "labelIds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "memberIds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "templateId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "teamIds"
+      ],
+      "description": "The project the command proposes to create. `description` is a short plain-text summary and `content` the Markdown overview; an omitted field takes Linear's default. `id`, when present, is the UUID the command chose for the new project. References are Linear UUIDs."
+    },
+    "ProjectUpdateInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "statusId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "targetDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "priority": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "teamIds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "labelIds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "The project fields the command changes: a field set to null is cleared, an omitted one is left as it is. References are Linear UUIDs."
+    },
+    "ProjectInput": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "health": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `onTrack`, `atRisk`, `offTrack`, or a value Linear adds later"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "description": "The project status update the command proposes to post: the project's UUID, the Markdown `body` and `health` when the command sends them."
+    },
+    "ProjectEditInput": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "health": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `onTrack`, `atRisk`, `offTrack`, or a value Linear adds later"
+        }
+      },
+      "description": "The status update fields the command changes; an omitted field is left as it is."
+    },
+    "ProjectMilestoneCreateInput": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        }
+      },
+      "required": [
+        "projectId",
+        "name"
+      ],
+      "description": "The milestone the command proposes to create, with its Markdown `description` when the command sends one. `projectId` is a Linear UUID."
+    },
+    "ProjectMilestoneUpdateInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "sortOrder": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "description": "The milestone fields the command changes; an omitted field is left as it is."
+    },
+    "InitiativeCreateInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `Active`, `Canceled`, `Completed`, `Planned`, `Proposed`, or a value Linear adds later"
+        },
+        "ownerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "The initiative the command proposes to create; `description` is a short plain-text summary. References are Linear UUIDs."
+    },
+    "InitiativeUpdateInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `Active`, `Canceled`, `Completed`, `Planned`, `Proposed`, or a value Linear adds later"
+        },
+        "ownerId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targetDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date, YYYY-MM-DD"
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "description": "The initiative fields the command changes; an omitted field is left as it is. References are Linear UUIDs."
+    },
+    "InitiativeToProjectCreateInput": {
+      "type": "object",
+      "properties": {
+        "initiativeId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "sortOrder": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "initiativeId",
+        "projectId"
+      ],
+      "description": "The initiative and project to link, as Linear UUIDs, and the project's place in the initiative when the command sets one."
+    },
+    "InitiativeInput": {
+      "type": "object",
+      "properties": {
+        "initiativeId": {
+          "type": "string"
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "health": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `onTrack`, `atRisk`, `offTrack`, or a value Linear adds later"
+        }
+      },
+      "required": [
+        "initiativeId"
+      ],
+      "description": "The initiative status update the command proposes to post: the initiative's UUID, the Markdown `body` and `health` when the command sends them."
+    },
+    "InitiativeEditInput": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "health": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `onTrack`, `atRisk`, `offTrack`, or a value Linear adds later"
+        }
+      },
+      "description": "The status update fields the command changes; an omitted field is left as it is."
+    },
+    "IssueLabelCreateInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "color"
+      ],
+      "description": "The label the command proposes to create; without `teamId` it is a workspace label."
+    },
+    "TeamCreateInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "private": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "The team the command proposes to create."
+    },
     "IssueCreateRewrite": {
       "type": "object",
       "additionalProperties": false,
@@ -387,6 +2397,21 @@
       ],
       "description": "What a rewrite of a new issue prints to replace the description the command sends: the new Markdown description. It can only replace a description the command sets, never add one, since Linear fills an omitted description from a template. Print nothing to leave the issue unchanged."
     },
+    "IssueUpdateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "description": "What a rewrite of an issue update prints to replace the Markdown `description` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
     "CommentRewrite": {
       "type": "object",
       "additionalProperties": false,
@@ -401,6 +2426,171 @@
         "body"
       ],
       "description": "What a rewrite of a comment prints to replace its body: the new Markdown body, without attachment links. Print nothing to leave the comment unchanged."
+    },
+    "CommentUpdateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "What a rewrite of a comment edit prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "DocumentCreateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "description": "What a rewrite of a new document prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "DocumentUpdateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "description": "What a rewrite of a document update prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "ProjectCreateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "description": "What a rewrite of a new project prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "ProjectUpdateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "description": "What a rewrite of a project update prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "ProjectUpdateCreateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "What a rewrite of a new project status update prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "ProjectUpdateUpdateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "What a rewrite of a project status update edit prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "MilestoneCreateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "description": "What a rewrite of a new milestone prints to replace the Markdown `description` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "MilestoneUpdateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "description": "What a rewrite of a milestone update prints to replace the Markdown `description` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "InitiativeUpdateCreateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "What a rewrite of a new initiative status update prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
+    },
+    "InitiativeUpdateUpdateRewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Blank text is refused: a rewrite cannot empty it.",
+          "pattern": "[^\\s\\u0085]"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "description": "What a rewrite of an initiative status update edit prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
     }
   }
 }

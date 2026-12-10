@@ -6,13 +6,38 @@ use crate::client::{LinearClient, RequestError};
 use crate::commands::text_input;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
-use crate::graphql::operations::document::DocumentUpdateInput;
+use crate::graphql::operations::common::IdVariables;
+use crate::graphql::operations::document::{
+    DocumentDetails, DocumentUpdateInput, GetDocumentForDelete,
+};
 
 use super::target::{self, Kind, PreparedTarget};
 
 /// The document's slug ID or UUID from a document argument, which may be a URL.
 pub fn reference(ctx: &Ctx, input: &str) -> Result<String> {
     crate::refs::document::parse(input, &ctx.scope()?)
+}
+
+/// The document `id` (a slug ID or UUID) names, if it exists.
+pub async fn details(client: &LinearClient, id: &str) -> Result<Option<DocumentDetails>> {
+    let data: GetDocumentForDelete = client
+        .query(IdVariables { id: id.to_owned() })
+        .await
+        .map_err(|failure| not_found(failure, id))?;
+    Ok(data.document)
+}
+
+/// The UUID of the document `id` names: a write's envelope names the
+/// document by UUID, whatever reference the user gave. A UUID is taken
+/// as it is, in Linear's lowercase spelling.
+pub async fn uuid(client: &LinearClient, id: &str, original: &str) -> Result<String> {
+    if crate::refs::is_linear_uuid(id) {
+        return Ok(id.to_ascii_lowercase());
+    }
+    details(client, id)
+        .await?
+        .map(|document| document.id.into_inner())
+        .ok_or_else(|| Error::not_found("Document", original))
 }
 
 /// `document(id:)` is non-null, so Linear reports a missing document as a

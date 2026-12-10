@@ -57,6 +57,8 @@ pub struct LabelCreate {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -69,4 +71,6 @@ pub struct LabelDelete {
     pub team: Option<String>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }

@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::cli::values::TextSource;
 
-use super::{CommentTarget, build_input, check_parent, resolve_body};
+use super::{CommentTarget, build_input, resolve_body};
 
 #[test]
 fn body_text_is_kept_exactly_and_blank_text_is_refused() {
@@ -108,27 +108,4 @@ fn input_names_exactly_one_target_and_omits_absent_optionals() {
         ),
         json!({"body": "Body", "initiativeId": "in"})
     );
-}
-
-#[test]
-fn a_parent_comment_link_is_explained_before_other_linear_urls() {
-    let link = "https://linear.app/acme/issue/ENG-1/title#comment-abcdef12";
-    let error = check_parent(Some(link)).expect_err("comment link");
-    assert_eq!(
-        error.message(),
-        format!(
-            "\"{link}\" links to a comment, but a comment URL only carries the first eight characters of its ID."
-        )
-    );
-    let url = "https://linear.app/acme/issue/ENG-1";
-    let error = check_parent(Some(url)).expect_err("Linear URL");
-    assert_eq!(
-        error.message(),
-        format!("\"{url}\" is a Linear URL, and this command does not take one.")
-    );
-    assert_eq!(
-        error.hint(),
-        Some("Pass the UUID of the comment to reply to.")
-    );
-    check_parent(Some("7d2e4f1a-3b5c-4d6e-8f90-a1b2c3d4e5f6")).expect("comment UUID");
 }

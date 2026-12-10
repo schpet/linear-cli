@@ -3,11 +3,12 @@
 use crate::cli::document::DocumentUpdate;
 use crate::client::LinearClient;
 use crate::commands::text_input;
-use crate::commands::{confirm, outcome};
+use crate::commands::{confirm, draft, outcome};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::document::*;
 use crate::graphql::pagination::{self, Page};
+use crate::hook::{Op, Prepared};
 
 use super::common::{self, attach, read_source};
 use super::target::{self, TargetOptions};
@@ -17,7 +18,8 @@ pub fn run(ctx: &Ctx, args: &DocumentUpdate) -> Result<()> {
 }
 
 fn update(ctx: &Ctx, args: &DocumentUpdate) -> Result<()> {
-    let id = common::reference(ctx, &args.document_id)?;
+    crate::hook::preflight(ctx, &args.hook, &[Op::DocumentUpdate], &[])?;
+    let reference = common::reference(ctx, &args.document_id)?;
     let target = target::prepare(
         ctx,
         TargetOptions {
@@ -55,21 +57,30 @@ fn update(ctx: &Ctx, args: &DocumentUpdate) -> Result<()> {
     if target.is_some() {
         ctx.spin(true, attach(client, &mut input, target.as_ref()))?;
     }
+    // The write names the document by UUID: the editor's lookup gives it,
+    // otherwise a slug or URL is looked up.
+    let id;
+    // Content typed in the editor, saved if the write is stopped before it
+    // is sent, as it was before any rewrite.
+    let mut typed = None;
     if edit {
-        let document = ctx.spin(true, for_edit(client, &id))?;
+        let document = ctx.spin(true, for_edit(client, &reference))?;
+        id = document.id.into_inner();
         let seed = document.content.unwrap_or_default();
         ctx.eprint(format!("Opening {} in editor...\n", document.title))?;
         let edited = ctx.edit_text(&seed)?;
         if edited != seed {
-            input.content = text_input::edited_body(&edited);
+            input.content = text_input::edited_markdown(&edited);
+            typed = input.content.clone();
         }
         if input.content.is_none() && !metadata {
-            return ctx.print(outcome::NO_CHANGES);
+            return outcome::unchanged(ctx, args.hook.dry_run, outcome::NO_CHANGES);
         }
         // A terminal user confirms the edit; a script driving the editor
         // asked for it with --edit.
         if input.content.is_some()
             && ctx.interactive()
+            && !args.hook.dry_run
             && !confirm::proceed(
                 ctx,
                 args.confirm.yes,
@@ -78,17 +89,18 @@ fn update(ctx: &Ctx, args: &DocumentUpdate) -> Result<()> {
         {
             return Ok(());
         }
+    } else {
+        id = ctx.spin(true, common::uuid(client, &reference, &args.document_id))?;
     }
+    let prepared = propose(ctx, args, client, id, input).map_err(|error| match &typed {
+        Some(text) => draft::rescue(error, text, draft::Kind::Document),
+        None => error,
+    });
+    let Some(write) = prepared? else {
+        return Ok(());
+    };
     let updated = ctx.spin(true, async {
-        if input.content.is_some() && !args.force {
-            refuse_inline_comments(client, &id).await?;
-        }
-        let data: UpdateDocument = client
-            .mutate(UpdateDocumentVariables {
-                id: id.clone(),
-                input,
-            })
-            .await?;
+        let data: UpdateDocument = client.mutate(write).await?;
         if !data.document_update.success {
             return Err(Error::new("Linear did not update the document"));
         }
@@ -100,6 +112,22 @@ fn update(ctx: &Ctx, args: &DocumentUpdate) -> Result<()> {
         &updated.title,
         Some(&updated.url),
     ))
+}
+
+/// Checks that new content detaches no inline comment (unless `--force`),
+/// then runs the hooks on the update. `None` when `--dry-run` printed it.
+fn propose(
+    ctx: &Ctx,
+    args: &DocumentUpdate,
+    client: &LinearClient,
+    id: String,
+    input: DocumentUpdateInput,
+) -> Result<Option<Prepared<UpdateDocument>>> {
+    if input.content.is_some() && !args.force {
+        ctx.spin(true, refuse_inline_comments(client, &id))?;
+    }
+    let variables = UpdateDocumentVariables { id, input };
+    crate::hook::prepare::<UpdateDocument>(ctx, &args.hook, variables)
 }
 
 async fn for_edit(client: &LinearClient, id: &str) -> Result<DocumentForEdit> {

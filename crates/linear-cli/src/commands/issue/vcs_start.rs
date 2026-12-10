@@ -33,14 +33,14 @@ pub fn run_git(ctx: &Ctx, args: &IssueGitStart) -> Result<()> {
         branch: args.branch.as_deref(),
         from_ref: args.from_ref.as_deref(),
     };
-    crate::hook::check_skips(ctx, &args.hook, crate::hook::Op::IssueUpdate)
+    crate::hook::preflight(ctx, &args.hook, &[], &[crate::hook::Op::IssueUpdate])
         .and_then(|()| super::start::target(ctx, &args.target))
         .and_then(|identifier| work_on(ctx, identifier, prepare, &args.hook))
         .context("Failed to start issue with git")
 }
 
 pub fn run_jj(ctx: &Ctx, args: &IssueJjStart) -> Result<()> {
-    crate::hook::check_skips(ctx, &args.hook, crate::hook::Op::IssueUpdate)
+    crate::hook::preflight(ctx, &args.hook, &[], &[crate::hook::Op::IssueUpdate])
         .and_then(|()| super::start::target(ctx, &args.target))
         .and_then(|identifier| work_on(ctx, identifier, Prepare::Jj, &args.hook))
         .context("Failed to start issue with jj")
@@ -69,7 +69,7 @@ impl Prepare<'_> {
 enum Approved {
     Settled(Outcome),
     Pending {
-        write: Box<crate::hook::Prepared<crate::graphql::operations::issue::UpdateIssueVariables>>,
+        write: Box<crate::hook::Prepared<crate::graphql::operations::issue::UpdateIssueState>>,
         to: String,
     },
 }

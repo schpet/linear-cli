@@ -143,9 +143,12 @@ pub enum IssueCommand {
     /// The file is listed in the issue's sidebar; images do not render inline.
     /// To show an image in the conversation, use `issue comment add --attach`.
     ///
-    /// With --comment, pre-write hooks on comment.create check (and may
-    /// rewrite) the comment's text before the file is uploaded; the
-    /// attachment itself is not a covered write.
+    /// The command proposes up to three writes, and pre-write hooks check
+    /// each before anything is sent: file.upload (the file's name, size and
+    /// type), with --comment a comment.create (whose hooks may rewrite its
+    /// text), then attachment.create, which carries the comment as its hooks
+    /// left it. --dry-run prints one envelope per write, in that order, and
+    /// uploads nothing.
     Attach(IssueAttach),
     /// Link a URL to an issue
     ///
@@ -707,6 +710,8 @@ pub struct IssueArchive {
     pub confirm: super::ConfirmArgs,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -723,6 +728,8 @@ pub struct IssueUnarchive {
     pub confirm: super::ConfirmArgs,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -739,6 +746,8 @@ pub struct IssueDelete {
     pub confirm: super::ConfirmArgs,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -939,7 +948,7 @@ pub enum IssueCommentCommand {
     /// thread's top-level comment. Nothing is asked before resolving. A thread
     /// that is already resolved is left as it is, unless --with names a
     /// different reply.
-    #[command(mut_arg("bulk", |arg| arg.help(BULK_COMMENTS_HELP)))]
+    #[command(mut_arg("bulk", |arg| arg.help(BULK_COMMENTS_HELP).value_parser(super::values::comment_id)))]
     Resolve(IssueCommentResolve),
     /// Reopen resolved comment threads
     ///
@@ -949,7 +958,7 @@ pub enum IssueCommentCommand {
     /// it is.
     #[command(
         visible_alias = "reopen",
-        mut_arg("bulk", |arg| arg.help(BULK_COMMENTS_HELP))
+        mut_arg("bulk", |arg| arg.help(BULK_COMMENTS_HELP).value_parser(super::values::comment_id))
     )]
     Unresolve(IssueCommentUnresolve),
 }
@@ -968,7 +977,7 @@ pub struct IssueCommentAdd {
     #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
     pub body_file: Option<TextSource>,
     /// Reply to this top-level comment (by ID)
-    #[arg(long, short = 'p', visible_alias = "parent", value_name = "COMMENT", value_parser = NonBlank)]
+    #[arg(long, short = 'p', visible_alias = "parent", value_name = "COMMENT", value_parser = super::values::parent_comment_id)]
     pub reply_to: Option<String>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
@@ -988,42 +997,48 @@ pub struct IssueCommentAdd {
 #[derive(Debug, Args)]
 pub struct IssueCommentDelete {
     /// Comment ID
-    #[arg(value_name = "COMMENT")]
+    #[arg(value_name = "COMMENT", value_parser = super::values::comment_id)]
     pub comment_id: String,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
 pub struct IssueCommentResolve {
     /// Top-level comment ID of each thread to resolve
-    #[arg(value_name = "COMMENT", value_parser = NonBlank)]
+    #[arg(value_name = "COMMENT", value_parser = super::values::comment_id)]
     pub comment_ids: Vec<String>,
     /// Record this reply as the one that resolved the thread (one thread only)
     #[arg(
         long = "with",
         visible_alias = "resolving-comment",
         value_name = "REPLY",
-        value_parser = NonBlank
+        value_parser = super::values::comment_id
     )]
     pub with: Option<String>,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
 pub struct IssueCommentUnresolve {
     /// Top-level comment ID of each thread to reopen
-    #[arg(value_name = "COMMENT", value_parser = NonBlank)]
+    #[arg(value_name = "COMMENT", value_parser = super::values::comment_id)]
     pub comment_ids: Vec<String>,
     #[command(flatten)]
     pub bulk: super::BulkArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
 pub struct IssueCommentUpdate {
     /// Comment ID
-    #[arg(value_name = "COMMENT")]
+    #[arg(value_name = "COMMENT", value_parser = super::values::comment_id)]
     pub comment_id: String,
     /// New text, in Markdown
     #[arg(long, short, value_name = "TEXT", value_parser = NonBlank)]
@@ -1033,6 +1048,8 @@ pub struct IssueCommentUpdate {
     pub body_file: Option<TextSource>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -1075,20 +1092,8 @@ pub struct IssueAttach {
     /// Make the upload public instead of visible to workspace members only
     #[arg(long)]
     pub public: bool,
-    /// Run the pre-write hooks on the --comment and print it as JSON instead
-    /// of uploading anything
-    ///
-    /// The output is the comment as `issue comment add --dry-run` prints it:
-    /// {"v":1,"op":"comment.create","workspace":…,"input":{…}}, after any
-    /// rewrites. Needs --comment.
-    #[arg(long, requires = "comment")]
-    pub dry_run: bool,
-    /// Do not run this pre-write hook on the --comment; repeatable
-    ///
-    /// Only skip a hook when the user asks for it. A hook whose definition
-    /// is invalid can be skipped too, while it is fixed. Needs --comment.
-    #[arg(long, value_name = "ID", value_parser = NonBlank, requires = "comment")]
-    pub skip_hook: Vec<String>,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -1102,6 +1107,8 @@ pub struct IssueLink {
     /// Link title
     #[arg(long, short, value_parser = NonBlank)]
     pub title: Option<String>,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -1152,6 +1159,8 @@ pub struct IssueRelationAdd {
     /// The other issue: an ID like ENG-123, a URL, @git or @jj
     #[arg(value_name = "RELATED")]
     pub related_issue_id: IssueRef,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]
@@ -1167,6 +1176,8 @@ pub struct IssueRelationDelete {
     pub related_issue_id: IssueRef,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Debug, Args)]

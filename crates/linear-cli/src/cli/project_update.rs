@@ -53,6 +53,8 @@ pub struct StatusUpdateArgs {
     pub interactive: bool,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 /// An edit of a project or initiative status update.
@@ -72,6 +74,8 @@ pub struct StatusUpdateEdit {
     pub health: Option<Health>,
     #[command(flatten)]
     pub confirm: super::ConfirmArgs,
+    #[command(flatten)]
+    pub hook: super::HookArgs,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]

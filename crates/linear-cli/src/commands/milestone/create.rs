@@ -10,6 +10,7 @@ use crate::graphql::operations::milestone::{
     ProjectMilestoneCreateInput,
 };
 use crate::graphql::scalars::TimelessDate;
+use crate::hook::{Op, Prepared};
 use crate::platform::prompt::{Prompter, Text};
 use crate::refs::{self, project::ProjectReference};
 
@@ -18,6 +19,7 @@ pub fn run(ctx: &Ctx, args: &MilestoneCreate) -> Result<()> {
 }
 
 fn create(ctx: &Ctx, args: &MilestoneCreate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::MilestoneCreate], &[])?;
     let optional = ctx.optional_prompts(args.interactive)?;
     if !ctx.interactive() {
         if args.project.is_none() {
@@ -36,7 +38,8 @@ fn create(ctx: &Ctx, args: &MilestoneCreate) -> Result<()> {
     // The project is found before anything is typed for it.
     let (project_id, project_name) = ctx.spin(true, async {
         let id = refs::project::resolve(client, &project).await?;
-        let name = if typed && !args.confirm.yes {
+        // Only the confirmation names the project; --dry-run asks none.
+        let name = if typed && !args.confirm.yes && !args.hook.dry_run {
             Some(refs::project::name(client, &id).await?)
         } else {
             None
@@ -65,7 +68,12 @@ fn create(ctx: &Ctx, args: &MilestoneCreate) -> Result<()> {
             return Ok(());
         }
     }
-    let milestone = ctx.spin(true, submit(client, input))?;
+    let variables = CreateProjectMilestoneVariables { input };
+    let Some(write) = crate::hook::prepare::<CreateProjectMilestone>(ctx, &args.hook, variables)?
+    else {
+        return Ok(());
+    };
+    let milestone = ctx.spin(true, submit(client, write))?;
     ctx.print(render(&milestone))
 }
 
@@ -109,10 +117,10 @@ fn prompt(
 /// Linear says the milestone may already exist; nothing is retried.
 async fn submit(
     client: &LinearClient,
-    input: ProjectMilestoneCreateInput,
+    write: Prepared<CreateProjectMilestone>,
 ) -> Result<CreatedMilestone> {
     let result: CreateProjectMilestone = client
-        .mutate(CreateProjectMilestoneVariables { input })
+        .mutate(write)
         .await
         .map_err(|failure| failure.into_create_error("milestone"))?;
     let payload = result.project_milestone_create;

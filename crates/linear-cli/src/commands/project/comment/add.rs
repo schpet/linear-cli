@@ -11,10 +11,9 @@ pub fn run(ctx: &Ctx, args: &ProjectCommentAdd) -> Result<()> {
 }
 
 fn add(ctx: &Ctx, args: &ProjectCommentAdd) -> Result<()> {
-    crate::hook::preflight(ctx, &args.hook, crate::hook::Op::CommentCreate)?;
+    crate::hook::preflight(ctx, &args.hook, &[crate::hook::Op::CommentCreate], &[])?;
     let original = &args.project;
     let body = comment_add::resolve_body(args.body.as_deref(), args.body_file.as_ref())?;
-    comment_add::check_parent(args.reply_to.as_deref())?;
     let reference = ProjectReference::parse(original, &ctx.scope()?)?;
     if body.is_none() {
         comment_add::require_editor(ctx)?;
@@ -43,7 +42,13 @@ fn add(ctx: &Ctx, args: &ProjectCommentAdd) -> Result<()> {
             let name = name.expect("the name is looked up for the editor");
             let question =
                 comment_add::question(&format!("project \"{name}\""), args.reply_to.as_deref());
-            match comment_add::write_in_editor(ctx, "", args.confirm.yes, &question)? {
+            match comment_add::write_in_editor(
+                ctx,
+                "",
+                args.confirm.yes,
+                args.hook.dry_run,
+                &question,
+            )? {
                 Some(body) => (body, Source::Typed),
                 None => return Ok(()),
             }
@@ -55,10 +60,10 @@ fn add(ctx: &Ctx, args: &ProjectCommentAdd) -> Result<()> {
         args.reply_to.as_deref(),
         None,
     );
-    let Some(write) = comment_add::prepare(ctx, &args.hook, input, source)? else {
+    let Some(write) = comment_add::prepare(ctx, &args.hook, input, source, Vec::new())? else {
         return Ok(());
     };
-    let comment = ctx.spin(true, comment_add::create(client, write))?;
+    let comment = ctx.spin(true, comment_add::create(client, write.comment))?;
     ctx.print(comment_add::output(
         "project",
         original,

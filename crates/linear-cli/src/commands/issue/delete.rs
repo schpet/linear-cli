@@ -11,6 +11,7 @@ pub fn run(ctx: &Ctx, args: &IssueDelete) -> Result<()> {
         issue_id: args.issue_id.as_ref(),
         yes: args.confirm.yes,
         bulk: BulkInput::from(&args.bulk),
+        hook: &args.hook,
     };
     super::archive_or_delete::run(ctx, Mode::Delete, &request).context("Failed to delete issue")
 }

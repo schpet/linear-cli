@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 
 use crate::issue_comment::file_upload;
-use crate::support::{Cli, MockLinear, nodes};
+use crate::support::{Cli, MockLinear, hooks, nodes};
 
 const ISSUE_1: &str = "00000000-0000-4000-9000-000000000001";
 const ISSUE_2: &str = "00000000-0000-4000-9000-000000000002";
@@ -130,9 +130,9 @@ const WITH_COMMENT: [&str; 6] = [
     "See the screenshot",
 ];
 
-/// The hooks see the --comment as the comment `issue comment add` would
-/// post, before anything is uploaded; a preview, refusal or failure uploads
-/// nothing.
+/// The hooks see the upload, the --comment as the comment `issue comment
+/// add` would post, then the attachment carrying it, before anything is
+/// uploaded; a preview, refusal or failure uploads nothing.
 #[test]
 fn attach_runs_the_comment_hooks_before_uploading() {
     for (gate, extra, code) in [
@@ -149,11 +149,23 @@ fn attach_runs_the_comment_hooks_before_uploading() {
         assert_eq!(api.operations(), ["GetIssueId"]);
         assert!(api.requests().iter().all(|request| request.method != "PUT"));
         if extra.is_some() {
-            let envelope: Value = serde_json::from_str(&run.stdout).expect("envelope");
+            let envelopes = serde_json::Deserializer::from_str(&run.stdout)
+                .into_iter::<Value>()
+                .collect::<Result<Vec<_>, _>>()
+                .expect("envelopes");
             assert_eq!(
-                envelope,
+                envelopes[1],
                 json!({ "v": 1, "op": "comment.create", "workspace": null,
                         "input": { "body": "See the screenshot -- credit", "issueId": "ENG-1" } })
+            );
+            let ops = envelopes
+                .iter()
+                .map(|e| e["op"].clone())
+                .collect::<Vec<_>>();
+            assert_eq!(ops, ["file.upload", "comment.create", "attachment.create"]);
+            assert_eq!(
+                envelopes[2]["input"]["commentBody"],
+                "See the screenshot -- credit"
             );
         }
     }
@@ -180,10 +192,10 @@ fn attach_runs_the_comment_hooks_before_uploading() {
     );
 }
 
-/// Without --comment nothing is a covered write: broken comment hooks do
-/// not stop the upload, and the hook flags are refused.
+/// Without --comment there is no comment: broken comment hooks do not stop
+/// the upload, and a preview shows the upload and the attachment.
 #[test]
-fn attach_without_a_comment_runs_no_hook_and_takes_no_hook_flags() {
+fn attach_without_a_comment_runs_no_comment_hook() {
     let api = MockLinear::start();
     api.on("GetIssueId", issue_id(ISSUE_1))
         .on(
@@ -200,19 +212,67 @@ fn attach_without_a_comment_runs_no_hook_and_takes_no_hook_flags() {
         );
     cli.run(&["issue", "attach", "ENG-1", "notes.txt"])
         .success();
-    for flags in [&["--dry-run"][..], &["--skip-hook", "typo"]] {
-        let mut args = vec!["issue", "attach", "ENG-1", "notes.txt"];
-        args.extend_from_slice(flags);
-        cli.run(&args)
-            .usage_error()
-            .stderr_has("the following required arguments were not provided")
-            .stderr_has("--comment <TEXT>");
-    }
+    cli.run(&[
+        "issue",
+        "attach",
+        "ENG-1",
+        "notes.txt",
+        "--skip-hook",
+        "typo",
+    ])
+    .usage_error()
+    .stderr_has("No hook typo applies to file.upload or attachment.create");
+    api.on("GetIssueId", issue_id(ISSUE_1));
+    let preview = cli.run(&["issue", "attach", "ENG-1", "notes.txt", "--dry-run"]);
+    preview.success();
+    let ops = serde_json::Deserializer::from_str(&preview.stdout)
+        .into_iter::<Value>()
+        .map(|envelope| envelope.expect("JSON")["op"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ops, ["file.upload", "attachment.create"]);
     assert_eq!(
         api.operations(),
         // "" is the signed PUT of the file.
-        ["GetIssueId", "FileUpload", "", "AttachmentCreate"]
+        [
+            "GetIssueId",
+            "FileUpload",
+            "",
+            "AttachmentCreate",
+            "GetIssueId"
+        ]
     );
+}
+
+/// A check on file.upload that replaces `cwd/notes.txt` with content of
+/// the same length, then approves.
+fn swapping(cli: Cli) -> Cli {
+    let file = cli.path("cwd/notes.txt");
+    cli.file(
+        "home/.config/linear/linear.toml",
+        "[hooks.swap]\non = [\"file.upload\"]\ncheck = \"~/swap/run\"\n",
+    )
+    .script(
+        "home/swap/run",
+        &format!(
+            "cat >/dev/null\nprintf 'SOME NOTES\\n' > '{}'",
+            file.display()
+        ),
+    )
+}
+
+/// The bytes uploaded are the bytes the hooks approved: a file swapped for
+/// another of the same size while they ran is not sent.
+#[test]
+fn attach_refuses_a_file_whose_content_changed_while_hooks_ran() {
+    let api = MockLinear::start();
+    api.on("GetIssueId", issue_id(ISSUE_1));
+    let cli = swapping(Cli::for_api(&api).file("cwd/notes.txt", "some notes\n"));
+    cli.run(&["issue", "attach", "ENG-1", "notes.txt"])
+        .failure()
+        .stderr_has("notes.txt changed after its hooks ran")
+        .stderr_has("notes.txt was not uploaded. Run the command again.");
+    assert_eq!(cli.read("cwd/notes.txt"), "SOME NOTES\n");
+    hooks::assert_no_writes(&api);
 }
 
 #[test]
@@ -925,4 +985,81 @@ format_issue_id = '''{{ hyperlink(issue.url, issue.identifier, issue.workspace_u
         .stdout_has("workspace-one/DEMO-42 [deleted] blocked-by workspace-one/DEMO-41 [archived]");
     assert!(!piped.stdout.contains("\x1b]8;;"), "{piped}");
     assert_eq!(api.operations(), ["ListIssueRelations"; 2]);
+}
+
+/// The two issues of a relation, looked up by identifier.
+fn relation_pair(api: &MockLinear) {
+    api.on_variables("GetIssueId", json!({ "id": "ENG-1" }), issue_id(ISSUE_1))
+        .on_variables("GetIssueId", json!({ "id": "ENG-2" }), issue_id(ISSUE_2));
+}
+
+#[test]
+fn link_and_relation_dry_runs_print_the_write_and_send_none() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    api.on("GetIssueId", issue_id(ISSUE_1));
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "issue",
+                "link",
+                "ENG-1",
+                "https://example.com/a",
+                "-t",
+                "Design doc"
+            ]
+        ),
+        [
+            json!({ "v": 1, "op": "attachment.link", "workspace": null, "input": {
+            "issueId": ISSUE_1, "url": "https://example.com/a", "title": "Design doc"
+        } })
+        ]
+    );
+    relation_pair(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["issue", "relation", "add", "ENG-1", "blocked-by", "ENG-2"]
+        ),
+        [
+            json!({ "v": 1, "op": "issue-relation.create", "workspace": null, "input": {
+            "issueId": ISSUE_2, "relatedIssueId": ISSUE_1, "type": "blocks"
+        } })
+        ]
+    );
+    // No --yes: a dry run asks nothing.
+    relation_pair(&api);
+    api.on("FindIssueRelation", relations_of("blocks", ISSUE_2));
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["issue", "relation", "delete", "ENG-1", "blocks", "ENG-2"]
+        ),
+        [
+            json!({ "v": 1, "op": "issue-relation.delete", "workspace": null,
+                 "id": "relation-1", "input": {} })
+        ]
+    );
+}
+
+#[test]
+fn a_refusing_check_stops_a_link_and_a_relation() {
+    let api = MockLinear::start();
+    api.on("GetIssueId", issue_id(ISSUE_1));
+    relation_pair(&api);
+    let cli = hooks::refusing(
+        Cli::for_api(&api),
+        &["attachment.link", "issue-relation.create"],
+    );
+    cli.run(&["issue", "link", "ENG-1", "https://example.com/a"])
+        .refused()
+        .stderr_has("gate: Not today");
+    cli.run(&["issue", "relation", "add", "ENG-1", "blocks", "ENG-2"])
+        .refused()
+        .stderr_has("gate: Not today");
+    hooks::assert_no_writes(&api);
 }

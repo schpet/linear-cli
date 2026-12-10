@@ -5,6 +5,7 @@ use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::common::IdVariables;
 use crate::graphql::operations::initiative::RemoveProjectFromInitiative;
+use crate::hook::Op;
 
 use super::common::Pair;
 
@@ -13,7 +14,8 @@ pub fn run(ctx: &Ctx, args: &InitiativeRemoveProject) -> Result<()> {
 }
 
 fn remove(ctx: &Ctx, args: &InitiativeRemoveProject) -> Result<()> {
-    if !args.confirm.yes {
+    crate::hook::preflight(ctx, &args.hook, &[Op::InitiativeProjectDelete], &[])?;
+    if !args.confirm.yes && !args.hook.dry_run {
         ctx.require_tty("for confirmation", "--yes")?;
     }
     let pair = Pair::parse(ctx, &args.initiative, &args.project)?;
@@ -29,11 +31,16 @@ fn remove(ctx: &Ctx, args: &InitiativeRemoveProject) -> Result<()> {
         "Remove \"{}\" from initiative \"{}\"?",
         link.project, link.initiative
     );
-    if !args.confirm.yes && !ctx.confirm(&question, "--yes")? {
+    if !args.confirm.yes && !args.hook.dry_run && !ctx.confirm(&question, "--yes")? {
         return outcome::canceled(ctx);
     }
-    let result: RemoveProjectFromInitiative =
-        ctx.spin(true, client.mutate(IdVariables { id: link_id }))?;
+    let variables = IdVariables { id: link_id };
+    let Some(write) =
+        crate::hook::prepare::<RemoveProjectFromInitiative>(ctx, &args.hook, variables)?
+    else {
+        return Ok(());
+    };
+    let result: RemoveProjectFromInitiative = ctx.spin(true, client.mutate(write))?;
     if !result.initiative_to_project_delete.success {
         return Err(Error::new("Linear did not unlink the project"));
     }

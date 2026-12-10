@@ -14,6 +14,7 @@ use crate::graphql::operations::initiative::{
     CreateInitiative, CreateInitiativeVariables, CreatedInitiative, InitiativeCreateInput,
 };
 use crate::graphql::scalars::TimelessDate;
+use crate::hook::{Op, Prepared};
 use crate::platform::prompt::{Choice, Prompter, Text};
 
 pub fn run(ctx: &Ctx, args: &InitiativeCreate) -> Result<()> {
@@ -21,6 +22,7 @@ pub fn run(ctx: &Ctx, args: &InitiativeCreate) -> Result<()> {
 }
 
 fn create(ctx: &Ctx, args: &InitiativeCreate) -> Result<()> {
+    crate::hook::preflight(ctx, &args.hook, &[Op::InitiativeCreate], &[])?;
     let mut fields = Fields {
         name: args.name.clone(),
         description: args.description.clone(),
@@ -38,18 +40,22 @@ fn create(ctx: &Ctx, args: &InitiativeCreate) -> Result<()> {
     }
     let input = validate(fields)?;
     let question = format!("Create initiative \"{}\"?", input.name);
-    if typed && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if typed && !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
         return Ok(());
     }
     let client = ctx.client()?;
-    let created = ctx.spin(true, async {
-        let (owner, input) = input.take_owner();
-        let owner_id = match owner {
-            Some(owner) => Some(owner.id(client, "Owner").await?),
-            None => None,
-        };
-        submit(client, input.into_create(owner_id)).await
-    })?;
+    let (owner, input) = input.take_owner();
+    let owner_id = match owner {
+        Some(owner) => Some(ctx.spin(true, owner.id(client, "Owner"))?),
+        None => None,
+    };
+    let variables = CreateInitiativeVariables {
+        input: input.into_create(owner_id),
+    };
+    let Some(write) = crate::hook::prepare::<CreateInitiative>(ctx, &args.hook, variables)? else {
+        return Ok(());
+    };
+    let created = ctx.spin(true, submit(client, write))?;
     ctx.print(render(&created))
 }
 
@@ -175,9 +181,12 @@ fn validate(fields: Fields) -> Result<Valid> {
 
 /// Sends the mutation once. A failure after the request may have reached
 /// Linear says the initiative may already exist; nothing is retried.
-async fn submit(client: &LinearClient, input: InitiativeCreateInput) -> Result<CreatedInitiative> {
+async fn submit(
+    client: &LinearClient,
+    write: Prepared<CreateInitiative>,
+) -> Result<CreatedInitiative> {
     let result: CreateInitiative = client
-        .mutate(CreateInitiativeVariables { input })
+        .mutate(write)
         .await
         .map_err(|failure| failure.into_create_error("initiative"))?;
     if !result.initiative_create.success {

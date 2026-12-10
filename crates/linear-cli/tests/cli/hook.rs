@@ -290,7 +290,7 @@ fn a_rewrite_cannot_add_a_description_the_create_does_not_send() {
     for (output, message) in [
         (
             "echo '{\"description\":\"Credit\"}'",
-            "Hook credit printed a description, but this issue.create sends none",
+            "Hook credit printed `description`, but this issue.create sends none",
         ),
         ("echo '{\"body\":\"Credit\"}'", "unknown field `body`"),
     ] {
@@ -333,7 +333,7 @@ fn an_invalid_rewrite_or_checker_output_sends_nothing() {
         ),
         ("echo '[\"x\"]'", "did not print a JSON object"),
         ("printf ' \\n'", "did not print a JSON object"),
-        ("echo '{\"body\":\" \"}'", "left the body empty"),
+        ("echo '{\"body\":\" \"}'", "left `body` blank"),
         (
             "echo 'bye' >&2; exit 3",
             "Hook credit failed (exit status: 3): bye",
@@ -366,8 +366,8 @@ fn an_invalid_rewrite_or_checker_output_sends_nothing() {
 fn config_check_names_each_problem_and_notes_unknown_operations() {
     for (config, message) in [
         (
-            "[hooks.x]\non = [\"issue.create\", \"issue.update\"]\nrewrite = \"x/run\"\n",
-            "a rewrite can only be on `comment.create` and `issue.create`",
+            "[hooks.x]\non = [\"issue.create\", \"issue.delete\"]\nrewrite = \"x/run\"\n",
+            "`issue.delete` can only be checked, not rewritten",
         ),
         (
             "[hooks.x]\non = [\"issue.create\"]\ncheck = \"x/run\"\nenabled = true\n",
@@ -408,10 +408,10 @@ fn config_check_names_each_problem_and_notes_unknown_operations() {
         .stderr_has(".linear.toml");
     let cli = Cli::new().file(
         PROJECT_CONFIG,
-        "[hooks.x]\non = [\"issue.delete\"]\nveto = \"x/run\"\n",
+        "[hooks.x]\non = [\"issue.fly\"]\nveto = \"x/run\"\n",
     );
     cli.run(&["config", "check"]).success().stderr_has(&format!(
-        "Note: hook x in {} is only on \"issue.delete\", which this version of linear does not run; it is ignored.",
+        "Note: hook x in {} is only on \"issue.fly\", which this version of linear does not run; it is ignored.",
         cli.path(PROJECT_CONFIG).display()
     ));
 }
@@ -482,8 +482,8 @@ fn a_broken_hook_stops_only_the_writes_it_is_on() {
 /// the rest, silently during writes, and with a note where hooks are listed.
 #[test]
 fn unknown_operations_are_noted_where_hooks_are_listed_and_not_on_writes() {
-    let config = "[hooks.mixed]\non = [\"comment.create\", \"issue.delete\"]\ncheck = \"~/mixed/run\"\n\
-                  [hooks.future]\non = [\"issue.delete\"]\nveto = \"~/future/run\"\n";
+    let config = "[hooks.mixed]\non = [\"comment.create\", \"issue.fly\"]\ncheck = \"~/mixed/run\"\n\
+                  [hooks.future]\non = [\"issue.fly\"]\nveto = \"~/future/run\"\n";
     let api = MockLinear::start();
     api.on("AddComment", created_comment());
     let cli = Cli::for_api(&api)
@@ -492,10 +492,10 @@ fn unknown_operations_are_noted_where_hooks_are_listed_and_not_on_writes() {
     let file = cli.path(GLOBAL_CONFIG);
     let file = file.display();
     let mixed = format!(
-        "hook mixed in {file} is also on \"issue.delete\", which this version of linear does not run; it runs on comment.create"
+        "hook mixed in {file} is also on \"issue.fly\", which this version of linear does not run; it runs on comment.create"
     );
     let future = format!(
-        "hook future in {file} is only on \"issue.delete\", which this version of linear does not run; it is ignored"
+        "hook future in {file} is only on \"issue.fly\", which this version of linear does not run; it is ignored"
     );
     let run = cli.run(&comment_add(&[]));
     run.success();
@@ -836,7 +836,17 @@ fn attachments_upload_only_after_the_hooks_pass() {
     let cli = cli.script("home/credit/run", &appending(" (bot)"));
     let preview = cli.run(&add(&["--body", "See", "--dry-run"]));
     preview.success();
-    let envelope: Value = serde_json::from_str(&preview.stdout).expect("envelope");
+    // Each upload, then the comment.
+    let envelopes = serde_json::Deserializer::from_str(&preview.stdout)
+        .into_iter::<Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("envelopes");
+    let ops = envelopes
+        .iter()
+        .map(|e| e["op"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ops, ["file.upload", "file.upload", "comment.create"]);
+    let envelope = &envelopes[2];
     assert_eq!(
         envelope["input"],
         json!({ "body": "See (bot)", "issueId": "ENG-1" })
@@ -879,6 +889,59 @@ fn attachments_upload_only_after_the_hooks_pass() {
         "![shot\\.png](https://uploads.linear.app/acme/shot.png)\n\
          [notes\\.txt](https://uploads.linear.app/acme/notes.txt)"
     );
+}
+
+/// `issue attach --comment` proposes its comment as a `comment.create`, so
+/// a hook written for comments credits it unchanged, then the attachment
+/// carrying it; Linear gets the comment once, as `commentBody`. A refusal
+/// of the attachment, proposed last, leaves the file unuploaded.
+#[test]
+fn an_attachment_comment_is_rewritten_as_a_comment_and_sent_once() {
+    let api = MockLinear::start();
+    api.on("GetIssueId", json!({ "issue": { "id": "issue-uuid" } }))
+        .on(
+            "FileUpload",
+            file_upload(&api, "shot.png", "/signed/shot.png"),
+        )
+        .on_http("PUT", "/signed/shot.png", 200, b"")
+        .on(
+            "AttachmentCreate",
+            json!({ "attachmentCreate": { "success": true, "attachment": {
+                "id": "attachment-1", "url": "https://uploads.linear.app/acme/shot.png",
+                "title": "shot.png"
+            } } }),
+        );
+    let attach = ["issue", "attach", "ENG-1", "shot.png", "--comment", "See"];
+    let cli = Cli::for_api(&api)
+        .file(GLOBAL_CONFIG, CREDIT_BOTH)
+        .file("cwd/shot.png", "png")
+        .script("home/credit/run", &crediting(" (bot)"));
+    cli.run(&attach).success();
+    assert_eq!(
+        api.variables("AttachmentCreate")["input"]["commentBody"],
+        "See (bot)"
+    );
+    assert!(!sent(&api, "AddComment"));
+
+    let api = MockLinear::start();
+    api.on("GetIssueId", json!({ "issue": { "id": "issue-uuid" } }));
+    let cli = Cli::for_api(&api)
+        .file(
+            GLOBAL_CONFIG,
+            &format!(
+                "{CREDIT_BOTH}[hooks.gate]\non = [\"attachment.create\"]\ncheck = \"~/gate/run\"\n"
+            ),
+        )
+        .file("cwd/shot.png", "png")
+        .script("home/credit/run", &crediting(" (bot)"))
+        .script(
+            "home/gate/run",
+            &saving("gate", "echo 'no files' >&2; exit 2"),
+        );
+    cli.run(&attach).refused().stderr_has("gate: no files");
+    assert_eq!(seen(&cli, "gate")["input"]["commentBody"], "See (bot)");
+    assert_eq!(api.operations(), ["GetIssueId"]);
+    assert!(api.requests().iter().all(|request| request.method != "PUT"));
 }
 
 #[test]
@@ -933,9 +996,15 @@ fn hook_schema_needs_no_login_or_config_and_matches_the_committed_copy() {
         .iter()
         .map(|branch| branch["properties"]["op"]["const"].clone())
         .collect::<Vec<_>>();
-    assert_eq!(ops, ["issue.create", "issue.update", "comment.create"]);
+    assert_eq!(ops.len(), 39);
+    assert_eq!(ops[..3], ["issue.create", "issue.update", "issue.archive"]);
     // The docs point at these fragments.
-    for name in ["CommentCreateInput", "CommentRewrite", "IssueCreateRewrite"] {
+    for name in [
+        "CommentCreateInput",
+        "CommentRewrite",
+        "IssueCreateRewrite",
+        "DocumentUpdateRewrite",
+    ] {
         assert!(schema["$defs"][name].is_object(), "{name}");
     }
     // Descriptions are for hook authors, not rustdoc.
@@ -1088,13 +1157,12 @@ fn a_draft_is_saved_only_when_the_hooks_stop_a_typed_comment() {
     let api = MockLinear::start();
     api.on("GetIssueId", json!({ "issue": { "id": "issue-1-id" } }));
     let cli = sandbox_tmp(drafting(&api, failing));
-    cli.run_tty(
-        &["issue", "comment", "add", "ENG-1", "--dry-run"],
-        &[("? (y/N)", "y\r")],
-    )
-    .failure()
-    .stdout_has("gate crashed")
-    .stdout_has("Your comment is saved in");
+    // A dry run asks for no confirmation.
+    let run = cli.run_tty(&["issue", "comment", "add", "ENG-1", "--dry-run"], &[]);
+    run.failure()
+        .stdout_has("gate crashed")
+        .stdout_has("Your comment is saved in");
+    assert!(!run.stdout.contains("(y/N)"), "{run}");
     assert_eq!(only_draft(&cli).1, "My draft");
 
     let api = MockLinear::start();
@@ -1102,11 +1170,9 @@ fn a_draft_is_saved_only_when_the_hooks_stop_a_typed_comment() {
         .on("GetIssueId", json!({ "issue": { "id": "issue-1-id" } }))
         .on("GetIssueId", json!({ "issue": { "id": "issue-1-id" } }));
     let cli = sandbox_tmp(drafting(&api, "exit 0"));
-    cli.run_tty(
-        &["issue", "comment", "add", "ENG-1", "--dry-run"],
-        &[("? (y/N)", "y\r")],
-    )
-    .success();
+    let run = cli.run_tty(&["issue", "comment", "add", "ENG-1", "--dry-run"], &[]);
+    run.success().stdout_has("\"op\": \"comment.create\"");
+    assert!(!run.stdout.contains("(y/N)"), "{run}");
     cli.run_tty(&["issue", "comment", "add", "ENG-1"], &[("? (y/N)", "\r")])
         .success()
         .stdout_has("Canceled.");
@@ -1299,7 +1365,7 @@ fn files_are_checked_again_after_the_hooks() {
         "Notes",
     ])
     .failure()
-    .stderr_has("File not found: notes.txt");
+    .stderr_has("Failed to read upload file: notes.txt");
     assert_eq!(api.operations(), ["GetIssueId"]);
 }
 

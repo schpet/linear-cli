@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use super::common::DeletePayload;
 use super::common::IdVariablesFields;
+use super::issue::UpdateIssueVariablesFields;
 use super::user::User;
 use crate::graphql::pagination::PageInfo;
 use crate::graphql::scalars::DateTime;
@@ -15,14 +16,21 @@ pub struct CreateTeamVariables {
 }
 
 /// Absent optionals are omitted and `private` is sent only as `true`.
-#[derive(cynic::InputObject, Clone, Debug, PartialEq, Eq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "TeamCreateInput")]
+#[schemars(
+    rename_all = "camelCase",
+    description = "The team the command proposes to create."
+)]
 pub struct TeamCreateInput {
     pub name: String,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub private: Option<bool>,
 }
@@ -95,24 +103,17 @@ pub struct MoveIssues {
 #[derive(cynic::QueryFragment, Clone, Debug)]
 #[cynic(schema = "linear", graphql_type = "Issue")]
 pub struct MoveIssue {
-    pub id: cynic::Id,
     pub identifier: String,
-}
-
-#[derive(cynic::QueryVariables, Clone, Debug, PartialEq, Eq)]
-pub struct MoveVariables {
-    pub id: String,
-    pub team_id: String,
 }
 
 #[derive(cynic::QueryFragment, Clone, Debug)]
 #[cynic(
     schema = "linear",
     graphql_type = "Mutation",
-    variables = "MoveVariables"
+    variables = "UpdateIssueVariables"
 )]
 pub struct MoveIssueToTeam {
-    #[arguments(id: $id, input: { teamId: $team_id })]
+    #[arguments(id: $id, input: $input)]
     pub issue_update: MovePayload,
 }
 

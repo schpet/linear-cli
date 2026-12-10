@@ -296,10 +296,10 @@ impl Backend for NetworkBackend {
             .and_then(|i| i.project)
             .map(|p| p.id.into_inner()))
     }
-    async fn create(&self, write: Prepared<ops::CreateIssueVariables>) -> Result<Created, Error> {
+    async fn create(&self, write: Prepared<ops::CreateIssue>) -> Result<Created, Error> {
         let data: ops::CreateIssue = self
             .client
-            .mutate(write.into_inner())
+            .mutate(write)
             .await
             .map_err(|failure| failure.into_create_error("issue"))?;
         if !data.issue_create.success {
@@ -315,14 +315,14 @@ impl Backend for NetworkBackend {
             url: issue.url,
         })
     }
-    async fn update(&self, write: Prepared<ops::UpdateIssueVariables>) -> Result<Updated, Error> {
-        let variables = write.into_inner();
+    async fn update(&self, write: Prepared<ops::UpdateIssue>) -> Result<Updated, Error> {
+        let variables = write.variables();
         let id = variables.id.clone();
         let parent = match &variables.input.parent_id {
             crate::graphql::edit::Edit::Set(parent) => Some(parent.clone()),
             crate::graphql::edit::Edit::Unchanged | crate::graphql::edit::Edit::Clear => None,
         };
-        let data: Result<ops::UpdateIssue, _> = self.client.mutate(variables).await;
+        let data = self.client.mutate(write).await;
         let data = match data {
             Ok(data) => data,
             Err(failure) => {
