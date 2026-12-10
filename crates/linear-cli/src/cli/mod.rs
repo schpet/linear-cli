@@ -144,7 +144,7 @@ pub enum RootCommand {
     /// Manage projects
     #[command(alias = "p")]
     Project(project::Project),
-    /// Post and list project status updates
+    /// Post, edit and list project status updates
     #[command(alias = "pu")]
     ProjectUpdate(project_update::ProjectUpdate),
     /// Manage project milestones
@@ -156,7 +156,7 @@ pub enum RootCommand {
     /// Manage initiatives
     #[command(alias = "init")]
     Initiative(initiative::Initiative),
-    /// Post and list initiative status updates
+    /// Post, edit and list initiative status updates
     #[command(alias = "iu")]
     InitiativeUpdate(initiative_update::InitiativeUpdate),
     /// Manage documents

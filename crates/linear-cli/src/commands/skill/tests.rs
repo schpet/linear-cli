@@ -42,7 +42,7 @@ fn the_guide_fills_every_placeholder_and_stays_short() {
     assert!(!guide.contains("{{"), "an unfilled placeholder remains");
     // An agent reads the whole guide on every load.
     let lines = guide.lines().count();
-    assert!(lines < 610, "the guide is {lines} lines");
+    assert!(lines < 615, "the guide is {lines} lines");
 }
 
 #[test]

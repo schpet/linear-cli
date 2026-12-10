@@ -601,7 +601,8 @@ fn add_on_a_terminal_checks_the_issue_then_confirms_the_edited_body() {
     assert_eq!(api.operations(), ["GetIssueId", "AddComment"]);
     assert_eq!(
         api.variables("AddComment"),
-        json!({ "input": { "body": "(edited)", "issueId": "ENG-1" } })
+        // Indentation is Markdown, and kept.
+        json!({ "input": { "body": " (edited)", "issueId": "ENG-1" } })
     );
 }
 

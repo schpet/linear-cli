@@ -83,12 +83,12 @@ pub fn write_in_editor(
     yes: bool,
     question: &str,
 ) -> Result<Option<String>> {
-    let Some(body) = text_input::edited_body(&ctx.edit_text(initial)?) else {
+    let Some(body) = text_input::edited_markdown(&ctx.edit_text(initial)?) else {
         ctx.eprint("No content entered.\n")?;
         outcome::canceled(ctx)?;
         return Ok(None);
     };
-    if body == initial.trim() {
+    if Some(&body) == text_input::edited_markdown(initial).as_ref() {
         ctx.print(outcome::NO_CHANGES)?;
         return Ok(None);
     }

@@ -59,6 +59,17 @@ fn strip_bom(text: String) -> String {
     }
 }
 
+/// Markdown typed in an editor, `None` when it is blank. Blank lines before
+/// the text, leading byte order marks and trailing whitespace are dropped,
+/// but not the first line's indentation, which is Markdown: an indented
+/// code block.
+pub fn edited_markdown(text: &str) -> Option<String> {
+    let text = normalize(text);
+    let start = text.find(|c: char| !c.is_whitespace())?;
+    let line = text[..start].rfind('\n').map_or(0, |newline| newline + 1);
+    Some(text[line..].to_owned())
+}
+
 pub fn edited_body(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -66,7 +77,16 @@ pub fn edited_body(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize;
+    use super::{edited_markdown, normalize};
+
+    #[test]
+    fn edited_markdown_keeps_the_first_lines_indentation() {
+        assert_eq!(
+            edited_markdown("\u{feff}\n  \n    code\nmore  \n\n").as_deref(),
+            Some("    code\nmore")
+        );
+        assert_eq!(edited_markdown(" \n\t\n"), None);
+    }
 
     #[test]
     fn normalizing_drops_every_leading_bom_so_it_is_idempotent() {

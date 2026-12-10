@@ -230,3 +230,100 @@ pub struct InitiativeUpdate {
 pub struct InitiativeParent {
     pub name: String,
 }
+
+/// The fields an edit of a project status update changes; an omitted one is
+/// left as it is.
+#[derive(cynic::InputObject, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "ProjectUpdateUpdateInput")]
+pub struct ProjectEditInput {
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub health: Option<ProjectHealthInput>,
+}
+
+#[derive(cynic::QueryVariables, Clone, Debug)]
+pub struct ProjectEditVariables {
+    pub id: String,
+    pub input: ProjectEditInput,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Mutation",
+    variables = "ProjectEditVariables"
+)]
+pub struct UpdateProjectUpdate {
+    #[arguments(id: $id, input: $input)]
+    pub project_update_update: ProjectPayload,
+}
+
+/// The fields an edit of an initiative status update changes; an omitted
+/// one is left as it is.
+#[derive(cynic::InputObject, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "InitiativeUpdateUpdateInput")]
+pub struct InitiativeEditInput {
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub health: Option<InitiativeHealthInput>,
+}
+
+#[derive(cynic::QueryVariables, Clone, Debug)]
+pub struct InitiativeEditVariables {
+    pub id: String,
+    pub input: InitiativeEditInput,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Mutation",
+    variables = "InitiativeEditVariables"
+)]
+pub struct UpdateInitiativeUpdate {
+    #[arguments(id: $id, input: $input)]
+    pub initiative_update_update: InitiativePayload,
+}
+
+#[derive(cynic::QueryVariables, Clone, Debug)]
+pub struct StatusUpdateIdVariables {
+    pub id: String,
+}
+
+/// A project status update's current text, to edit.
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Query",
+    variables = "StatusUpdateIdVariables"
+)]
+pub struct GetProjectUpdateBody {
+    #[arguments(id: $id)]
+    pub project_update: ProjectUpdateBody,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "ProjectUpdate")]
+pub struct ProjectUpdateBody {
+    pub body: String,
+}
+
+/// An initiative status update's current text, to edit.
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Query",
+    variables = "StatusUpdateIdVariables"
+)]
+pub struct GetInitiativeUpdateBody {
+    #[arguments(id: $id)]
+    pub initiative_update: InitiativeUpdateBody,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(schema = "linear", graphql_type = "InitiativeUpdate")]
+pub struct InitiativeUpdateBody {
+    pub body: String,
+}
