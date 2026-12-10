@@ -251,6 +251,10 @@ linear project update <projectId> --team ENG --team OPS   # replace the whole te
 linear project comment list <project>                         # list the project's discussion thread (UUID, slug, or name)
 linear project comment add <project> --body "Kickoff Monday"  # comment on a project
 linear project comment add <project> --body "+1" --reply-to <commentId>  # reply in a thread
+linear project-update create <project> --body-file update.md --health on-track  # post a status update
+linear project-update list <project> --json                   # status updates, newest first, with their IDs
+linear project-update update <updateId> --body-file update.md  # edit a status update's text
+linear project-update update <updateId> --health at-risk      # change only its health
 ```
 
 ### initiative commands
@@ -261,6 +265,8 @@ linear initiative view <initiative>                               # view an init
 linear initiative comment list <initiative>                       # list the initiative's discussion thread
 linear initiative comment add <initiative> --body-file note.md   # comment on an initiative
 linear initiative comment add <initiative> --body "+1" --reply-to <commentId>  # reply in a thread
+linear initiative-update create <initiative> --body-file update.md  # post a status update
+linear initiative-update update <updateId> --body-file update.md   # edit one (ID from `initiative-update list --json`)
 ```
 
 ### cycle commands

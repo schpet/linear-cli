@@ -2,19 +2,23 @@
 use chrono::{DateTime, Local, Utc};
 use serde::Serialize;
 
-use crate::cli::project_update::{Health, StatusUpdateArgs};
+use crate::cli::project_update::{Health, StatusUpdateArgs, StatusUpdateEdit};
+use crate::cli::values::TextSource;
 use crate::client::LinearClient;
 use crate::commands::relative_time::ago;
 use crate::commands::table::{Cell, Column, Table};
 use crate::commands::text_input;
-use crate::commands::{confirm, outcome};
+use crate::commands::{comment_add, confirm, outcome};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
 use crate::graphql::operations::initiative::InitiativeUpdateHealthType;
 use crate::graphql::operations::project::ProjectUpdateHealthType;
 use crate::graphql::operations::status_update::{
-    CreateInitiativeUpdate, CreateProjectUpdate, InitiativeHealthInput, InitiativeInput,
-    InitiativeVariables, ProjectHealthInput, ProjectInput, ProjectVariables, UpdateUser,
+    CreateInitiativeUpdate, CreateProjectUpdate, GetInitiativeUpdateBody, GetProjectUpdateBody,
+    InitiativeEditInput, InitiativeEditVariables, InitiativeHealthInput, InitiativeInput,
+    InitiativePayload, InitiativeVariables, ProjectEditInput, ProjectEditVariables,
+    ProjectHealthInput, ProjectInput, ProjectPayload, ProjectVariables, StatusUpdateIdVariables,
+    UpdateInitiativeUpdate, UpdateProjectUpdate, UpdateUser,
 };
 use crate::platform::prompt::{Choice, Prompter, Text};
 use crate::platform::style;
@@ -32,24 +36,33 @@ enum Reference {
     Initiative(InitiativeReference),
 }
 
+/// The text `--body` or `--body-file` gives, if either does. An empty file
+/// is an error.
+fn explicit_body(body: Option<&str>, file: Option<&TextSource>) -> Result<Option<String>> {
+    match (body, file) {
+        (Some(body), _) => Ok(Some(body.to_owned())),
+        (None, Some(source)) => {
+            let body = text_input::read_source(source).map_err(|error| {
+                Error::new(format!("Failed to read body file {source}: {error}")).with_source(error)
+            })?;
+            body.map(Some).ok_or_else(|| {
+                Error::invalid(format!("Body file is empty: {source}"))
+                    .with_hint("Write the update into the file, or use --body.")
+            })
+        }
+        (None, None) => Ok(None),
+    }
+}
+
 /// Posts a status update: content from the flags, piped stdin, the editor,
 /// or (with `--interactive`) prompts, after the target is found.
 pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<()> {
     let terminal = ctx.interactive();
     let interactive = ctx.optional_prompts(args.interactive)?;
-    let body = match (&args.body, &args.body_file) {
-        (Some(body), _) => Some(body.clone()),
-        (None, Some(source)) => {
-            let body = text_input::read_source(source).map_err(|error| {
-                Error::new(format!("Failed to read body file {source}: {error}")).with_source(error)
-            })?;
-            Some(body.ok_or_else(|| {
-                Error::invalid(format!("Body file is empty: {source}"))
-                    .with_hint("Write the update into the file, or use --body.")
-            })?)
-        }
-        (None, None) if !ctx.stdin_tty() => text_input::read_stdin(std::io::stdin().lock())?,
-        (None, None) => None,
+    let body = match explicit_body(args.body.as_deref(), args.body_file.as_ref())? {
+        Some(body) => Some(body),
+        None if !ctx.stdin_tty() => text_input::read_stdin(std::io::stdin().lock())?,
+        None => None,
     };
     if body.as_deref().is_some_and(|body| body.trim().is_empty()) {
         return Err(Error::invalid("The update body is empty").with_hint(
@@ -112,7 +125,7 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
         (body, health, true)
     } else if body.is_none() && terminal {
         ctx.eprint("Opening editor for the update content...\n")?;
-        let Some(body) = text_input::edited_body(&ctx.edit_text("")?) else {
+        let Some(body) = text_input::edited_markdown(&ctx.edit_text("")?) else {
             ctx.eprint("No content entered.\n")?;
             return outcome::canceled(ctx);
         };
@@ -170,11 +183,7 @@ async fn submit(
                     input: ProjectInput {
                         project_id: id.to_owned(),
                         body,
-                        health: health.map(|health| match health {
-                            Health::OnTrack => ProjectHealthInput::OnTrack,
-                            Health::AtRisk => ProjectHealthInput::AtRisk,
-                            Health::OffTrack => ProjectHealthInput::OffTrack,
-                        }),
+                        health: health.map(ProjectHealthInput::from),
                     },
                 })
                 .await
@@ -196,11 +205,7 @@ async fn submit(
                     input: InitiativeInput {
                         initiative_id: id.to_owned(),
                         body,
-                        health: health.map(|health| match health {
-                            Health::OnTrack => InitiativeHealthInput::OnTrack,
-                            Health::AtRisk => InitiativeHealthInput::AtRisk,
-                            Health::OffTrack => InitiativeHealthInput::OffTrack,
-                        }),
+                        health: health.map(InitiativeHealthInput::from),
                     },
                 })
                 .await
@@ -221,6 +226,164 @@ async fn submit(
         return Err(Error::new("Linear did not create the status update"));
     }
     Ok(created)
+}
+
+impl From<Health> for ProjectHealthInput {
+    fn from(health: Health) -> Self {
+        match health {
+            Health::OnTrack => Self::OnTrack,
+            Health::AtRisk => Self::AtRisk,
+            Health::OffTrack => Self::OffTrack,
+        }
+    }
+}
+
+impl From<Health> for InitiativeHealthInput {
+    fn from(health: Health) -> Self {
+        match health {
+            Health::OnTrack => Self::OnTrack,
+            Health::AtRisk => Self::AtRisk,
+            Health::OffTrack => Self::OffTrack,
+        }
+    }
+}
+
+/// Which kind of status update an edit changes.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Project,
+    Initiative,
+}
+
+/// Edits a status update: what the flags give, else piped stdin, else the
+/// current text in the editor. `--health` alone changes only the health.
+pub fn edit(ctx: &Ctx, kind: Kind, args: &StatusUpdateEdit) -> Result<()> {
+    let id = args.update_id.as_str();
+    let body = match (
+        explicit_body(args.body.as_deref(), args.body_file.as_ref())?,
+        args.health,
+    ) {
+        (Some(body), _) => Some(body),
+        (None, Some(_)) => None,
+        (None, None) if !ctx.stdin_tty() => Some(
+            text_input::read_stdin(std::io::stdin().lock())?.ok_or_else(|| {
+                Error::invalid("No update body given")
+                    .with_hint("Pass --body, --body-file or --health, or pipe the text on stdin.")
+            })?,
+        ),
+        (None, None) => {
+            if !ctx.interactive() {
+                return Err(
+                    ctx.missing_value("Nothing to update", "--body, --body-file or --health")
+                );
+            }
+            let client = ctx.client()?;
+            let existing = ctx.spin(true, existing_body(client, kind, id))?;
+            match comment_add::write_in_editor(
+                ctx,
+                &existing,
+                args.confirm.yes,
+                "Save the edited update?",
+            )? {
+                Some(body) => Some(body),
+                None => return Ok(()),
+            }
+        }
+    };
+    let client = ctx.client()?;
+    let edited = ctx.spin(true, submit_edit(client, kind, id, body, args.health))?;
+    let mut output = outcome::done(
+        "Updated",
+        "status update for",
+        edited.name.as_deref().unwrap_or(id),
+        Some(&edited.url),
+    );
+    if let Some(health) = edited.health {
+        output.push_str(&format!("  Health: {}\n", health.label()));
+    }
+    ctx.print(output)
+}
+
+async fn existing_body(client: &LinearClient, kind: Kind, id: &str) -> Result<String> {
+    let variables = StatusUpdateIdVariables { id: id.to_owned() };
+    let found = match kind {
+        Kind::Project => client
+            .query::<GetProjectUpdateBody, _>(variables)
+            .await
+            .map(|data| data.project_update.body),
+        Kind::Initiative => client
+            .query::<GetInitiativeUpdateBody, _>(variables)
+            .await
+            .map(|data| data.initiative_update.body),
+    };
+    found.map_err(|failure| failure.or_not_found("Status update", id))
+}
+
+async fn submit_edit(
+    client: &LinearClient,
+    kind: Kind,
+    id: &str,
+    body: Option<String>,
+    health: Option<Health>,
+) -> Result<Created> {
+    let sent = match kind {
+        Kind::Project => client
+            .mutate::<UpdateProjectUpdate, _>(ProjectEditVariables {
+                id: id.to_owned(),
+                input: ProjectEditInput {
+                    body,
+                    health: health.map(ProjectHealthInput::from),
+                },
+            })
+            .await
+            .map(|data| project_result(data.project_update_update)),
+        Kind::Initiative => client
+            .mutate::<UpdateInitiativeUpdate, _>(InitiativeEditVariables {
+                id: id.to_owned(),
+                input: InitiativeEditInput {
+                    body,
+                    health: health.map(InitiativeHealthInput::from),
+                },
+            })
+            .await
+            .map(|data| initiative_result(data.initiative_update_update)),
+    };
+    let (success, edited) = sent.map_err(|failure| {
+        let uncertain = failure.outcome_unknown();
+        let mut error = failure.or_not_found("Status update", id);
+        if uncertain {
+            error.push_message("; the status update may already be updated");
+        }
+        error
+    })?;
+    if !success {
+        return Err(Error::new("Linear did not update the status update"));
+    }
+    Ok(edited)
+}
+
+fn project_result(payload: ProjectPayload) -> (bool, Created) {
+    let update = payload.project_update;
+    (
+        payload.success,
+        Created {
+            name: update.project.map(|project| project.name),
+            health: update.health.as_ref().map(UpdateHealth::from),
+            url: update.url,
+        },
+    )
+}
+
+fn initiative_result(payload: InitiativePayload) -> (bool, Created) {
+    let update = payload.initiative_update;
+    (
+        payload.success,
+        Created {
+            name: update.initiative.map(|initiative| initiative.name),
+            health: update.health.as_ref().map(UpdateHealth::from),
+            url: update.url,
+        },
+    )
 }
 
 /// Asks for the health and the content the flags left out.
@@ -258,7 +421,7 @@ fn prompt(
             })?
         }
         Content::Editor => {
-            let body = text_input::edited_body(&ctx.edit_text("")?);
+            let body = text_input::edited_markdown(&ctx.edit_text("")?);
             if let Some(body) = &body {
                 ctx.eprint(format!(
                     "Content entered ({} characters)\n",

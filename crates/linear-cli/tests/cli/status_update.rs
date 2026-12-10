@@ -691,3 +691,285 @@ fn create_reads_the_body_from_stdin_with_a_dash() {
         .usage_error()
         .stderr_has("Body file is empty: stdin");
 }
+
+// Editing a status update.
+
+const UPDATE_ID: &str = "0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f";
+
+fn project_edited(health: Value) -> Value {
+    json!({
+        "projectUpdateUpdate": {
+            "success": true,
+            "projectUpdate": {
+                "health": health,
+                "url": "https://linear.app/acme/project/mobile/updates#update-2",
+                "project": { "name": "Mobile" }
+            }
+        }
+    })
+}
+
+fn initiative_edited(health: Value) -> Value {
+    json!({
+        "initiativeUpdateUpdate": {
+            "success": true,
+            "initiativeUpdate": {
+                "health": health,
+                "url": "https://linear.app/acme/initiative/roadmap/updates#update-1",
+                "initiative": { "name": "Roadmap" }
+            }
+        }
+    })
+}
+
+#[test]
+fn project_update_edits_only_the_body() {
+    let api = MockLinear::start();
+    api.on("UpdateProjectUpdate", project_edited(json!("onTrack")));
+    Cli::for_api(&api)
+        .run(&[
+            "project-update",
+            "update",
+            UPDATE_ID,
+            "--body",
+            "Shipped the beta",
+        ])
+        .success()
+        .stdout_has("Updated status update for Mobile")
+        .stdout_has("https://linear.app/acme/project/mobile/updates#update-2")
+        .stdout_has("Health: On Track");
+    assert_eq!(api.operations(), ["UpdateProjectUpdate"]);
+    assert_eq!(
+        api.variables("UpdateProjectUpdate"),
+        json!({ "id": UPDATE_ID, "input": { "body": "Shipped the beta" } })
+    );
+}
+
+#[test]
+fn initiative_update_with_only_health_ignores_piped_text() {
+    let api = MockLinear::start();
+    api.on(
+        "UpdateInitiativeUpdate",
+        initiative_edited(json!("offTrack")),
+    );
+    Cli::for_api(&api)
+        .stdin(b"not the update\n")
+        .run(&[
+            "initiative-update",
+            "update",
+            UPDATE_ID,
+            "--health",
+            "offTrack",
+        ])
+        .success()
+        .stdout_has("Updated status update for Roadmap");
+    assert_eq!(api.operations(), ["UpdateInitiativeUpdate"]);
+    assert_eq!(
+        api.variables("UpdateInitiativeUpdate"),
+        json!({ "id": UPDATE_ID, "input": { "health": "offTrack" } })
+    );
+}
+
+#[test]
+fn update_sends_a_body_file_and_health_in_one_write() {
+    let api = MockLinear::start();
+    api.on("UpdateProjectUpdate", project_edited(json!("atRisk")));
+    Cli::for_api(&api)
+        .file(
+            "cwd/update.md",
+            "\u{feff}Slipping a week\n\n  - waiting on review\n",
+        )
+        .run(&[
+            "project-update",
+            "update",
+            UPDATE_ID,
+            "--body-file",
+            "update.md",
+            "--health",
+            "at-risk",
+        ])
+        .success();
+    assert_eq!(
+        api.variables("UpdateProjectUpdate"),
+        json!({ "id": UPDATE_ID, "input": {
+            "body": "Slipping a week\n\n  - waiting on review",
+            "health": "atRisk"
+        } })
+    );
+}
+
+#[test]
+fn update_reads_piped_text_when_given_no_flags() {
+    let api = MockLinear::start();
+    api.on("UpdateInitiativeUpdate", initiative_edited(Value::Null));
+    Cli::for_api(&api)
+        .stdin(b"Back on track\n")
+        .run(&["initiative-update", "update", UPDATE_ID])
+        .success();
+    assert_eq!(
+        api.variables("UpdateInitiativeUpdate"),
+        json!({ "id": UPDATE_ID, "input": { "body": "Back on track" } })
+    );
+    Cli::for_api(&api)
+        .stdin(b" \n")
+        .run(&["project-update", "update", UPDATE_ID])
+        .usage_error()
+        .stderr_has("No update body given");
+    assert_eq!(api.operations(), ["UpdateInitiativeUpdate"]);
+}
+
+#[test]
+fn update_refuses_bad_input_before_any_request() {
+    let api = MockLinear::start();
+    Cli::for_api(&api)
+        .run(&["project-update", "update", "update-2", "--body", "x"])
+        .usage_error()
+        .stderr_has("invalid value 'update-2' for '<UPDATE-ID>': not a status update ID")
+        .stderr_has("list <PROJECT or INITIATIVE> --json");
+    // Before any config is read.
+    Cli::for_api(&api)
+        .run(&[
+            "--config-file",
+            "missing.toml",
+            "project-update",
+            "update",
+            "update-2",
+            "--health",
+            "on-track",
+        ])
+        .usage_error()
+        .stderr_has("not a status update ID");
+    Cli::for_api(&api)
+        .file("cwd/empty.md", "\n")
+        .run(&[
+            "initiative-update",
+            "update",
+            UPDATE_ID,
+            "--body-file",
+            "empty.md",
+            "--health",
+            "onTrack",
+        ])
+        .usage_error()
+        .stderr_has("Body file is empty: empty.md");
+    Cli::for_api(&api)
+        .run_tty(&["project-update", "update", UPDATE_ID, "--no-input"], &[])
+        .usage_error()
+        .stdout_has("Nothing to update");
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn update_reports_a_missing_update_and_an_unsuccessful_reply() {
+    let api = MockLinear::start();
+    api.on_error("UpdateProjectUpdate", "Entity not found: ProjectUpdate");
+    Cli::for_api(&api)
+        .run(&["project-update", "update", UPDATE_ID, "--health", "onTrack"])
+        .not_found()
+        .stderr_has("Failed to update project update")
+        .stderr_has(UPDATE_ID);
+    let api = MockLinear::start();
+    let mut reply = initiative_edited(Value::Null);
+    reply["initiativeUpdateUpdate"]["success"] = json!(false);
+    api.on("UpdateInitiativeUpdate", reply);
+    let run = Cli::for_api(&api).run(&["initiative-update", "update", UPDATE_ID, "--body", "x"]);
+    run.failure()
+        .stderr_has("Linear did not update the status update");
+    assert!(!run.stdout.contains("Updated"), "{run}");
+    let api = MockLinear::start();
+    api.on_raw("UpdateInitiativeUpdate", 200, "not json");
+    Cli::for_api(&api)
+        .run(&["initiative-update", "update", UPDATE_ID, "--body", "x"])
+        .failure()
+        .stderr_has("may already be updated");
+    assert_eq!(api.operations(), ["UpdateInitiativeUpdate"]);
+}
+
+#[test]
+fn update_without_a_parent_in_the_reply_names_the_update() {
+    let api = MockLinear::start();
+    let mut reply = project_edited(Value::Null);
+    reply["projectUpdateUpdate"]["projectUpdate"]["project"] = Value::Null;
+    api.on("UpdateProjectUpdate", reply);
+    Cli::for_api(&api)
+        .run(&["project-update", "update", UPDATE_ID, "--body", "x"])
+        .success()
+        .stdout_has(&format!("Updated status update for {UPDATE_ID}"))
+        .stdout_has("updates#update-2");
+}
+
+/// An editor that appends a line to the text it is given.
+const APPEND: &str = "printf '\\n  - and docs\\n' >> \"$1\"";
+
+#[test]
+fn update_on_a_terminal_edits_the_current_text() {
+    let api = MockLinear::start();
+    api.on(
+        "GetProjectUpdateBody",
+        json!({ "projectUpdate": { "body": "    make beta\n\nShipped\n\n  - the beta" } }),
+    );
+    api.on("UpdateProjectUpdate", project_edited(Value::Null));
+    editor_cli(&api, APPEND)
+        .run_tty(
+            &["project-update", "update", UPDATE_ID],
+            &[("Save the edited update? (y/N)", "y\r")],
+        )
+        .success()
+        .stdout_has("Updated status update for Mobile");
+    assert_eq!(
+        api.operations(),
+        ["GetProjectUpdateBody", "UpdateProjectUpdate"]
+    );
+    assert_eq!(
+        api.variables("GetProjectUpdateBody"),
+        json!({ "id": UPDATE_ID })
+    );
+    assert_eq!(
+        api.variables("UpdateProjectUpdate"),
+        json!({ "id": UPDATE_ID, "input": { "body": "    make beta\n\nShipped\n\n  - the beta\n  - and docs" } })
+    );
+}
+
+/// The first line's indentation is Markdown, so changing only it is an edit.
+#[test]
+fn update_on_a_terminal_keeps_leading_indentation() {
+    let api = MockLinear::start();
+    api.on(
+        "GetProjectUpdateBody",
+        json!({ "projectUpdate": { "body": "    make beta" } }),
+    );
+    api.on("UpdateProjectUpdate", project_edited(Value::Null));
+    editor_cli(&api, "printf '  make beta\\n' > \"$1\"")
+        .run_tty(
+            &["project-update", "update", UPDATE_ID],
+            &[("Save the edited update? (y/N)", "y\r")],
+        )
+        .success();
+    assert_eq!(
+        api.variables("UpdateProjectUpdate")["input"]["body"],
+        "  make beta"
+    );
+}
+
+#[test]
+fn update_on_a_terminal_sends_nothing_when_unchanged_or_declined() {
+    let api = MockLinear::start();
+    let current = json!({ "initiativeUpdate": { "body": "Shipped" } });
+    api.on("GetInitiativeUpdateBody", current.clone())
+        .on("GetInitiativeUpdateBody", current);
+    editor_cli(&api, ":")
+        .run_tty(&["initiative-update", "update", UPDATE_ID], &[])
+        .success()
+        .stdout_has("No changes");
+    editor_cli(&api, APPEND)
+        .run_tty(
+            &["initiative-update", "update", UPDATE_ID],
+            &[("(y/N)", "\r")],
+        )
+        .success()
+        .stdout_has("Canceled.");
+    assert_eq!(
+        api.operations(),
+        ["GetInitiativeUpdateBody", "GetInitiativeUpdateBody"]
+    );
+}

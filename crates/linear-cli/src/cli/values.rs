@@ -119,6 +119,16 @@ impl TypedValueParser for NonBlank {
     }
 }
 
+/// A status update's ID: the UUID `list --json` prints, checked before any
+/// config is read.
+pub fn status_update_id(value: &str) -> Result<String, String> {
+    if crate::refs::is_linear_uuid(value) {
+        Ok(value.to_owned())
+    } else {
+        Err("not a status update ID; pass the `id` that `list <PROJECT or INITIATIVE> --json` prints".to_owned())
+    }
+}
+
 /// Where to read a body or description from: a file, or `-` for stdin.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TextSource {
