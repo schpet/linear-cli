@@ -166,7 +166,7 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
     // Text typed in the editor or at the prompts is saved if the hooks stop it.
     let typed_body = body.clone().filter(|_| drafted && !given);
     let Some(write) = prepare_create(ctx, &args.hook, target, id, body, health)
-        .map_err(|error| rescue(error, typed_body.as_deref()))?
+        .map_err(|error| draft::rescue(error, typed_body.as_deref(), draft::Kind::StatusUpdate))?
     else {
         return Ok(());
     };
@@ -187,14 +187,6 @@ struct Created {
     name: Option<String>,
     health: Option<UpdateHealth>,
     url: String,
-}
-
-/// `error`, with `typed`, the body the user typed, saved and named in its hint.
-fn rescue(error: Error, typed: Option<&str>) -> Error {
-    match typed {
-        Some(body) => draft::rescue(error, body, draft::Kind::StatusUpdate),
-        None => error,
-    }
 }
 
 /// A new status update that passed its hooks.
@@ -354,7 +346,7 @@ pub fn edit(ctx: &Ctx, kind: Kind, args: &StatusUpdateEdit) -> Result<()> {
     };
     let typed_body = body.clone().filter(|_| typed);
     let Some(write) = prepare_edit(ctx, &args.hook, kind, id, body, args.health)
-        .map_err(|error| rescue(error, typed_body.as_deref()))?
+        .map_err(|error| draft::rescue(error, typed_body.as_deref(), draft::Kind::StatusUpdate))?
     else {
         return Ok(());
     };

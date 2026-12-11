@@ -92,10 +92,8 @@ fn update(ctx: &Ctx, args: &DocumentUpdate) -> Result<()> {
     } else {
         id = ctx.spin(true, common::uuid(client, &reference, &args.document_id))?;
     }
-    let prepared = propose(ctx, args, client, id, input).map_err(|error| match &typed {
-        Some(text) => draft::rescue(error, text, draft::Kind::Document),
-        None => error,
-    });
+    let prepared = propose(ctx, args, client, id, input)
+        .map_err(|error| draft::rescue(error, typed.as_deref(), draft::Kind::Document));
     let Some(write) = prepared? else {
         return Ok(());
     };

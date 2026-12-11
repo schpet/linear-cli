@@ -49,13 +49,8 @@ fn update(ctx: &Ctx, args: &IssueCommentUpdate) -> Result<()> {
         id: id.clone(),
         input: CommentUpdateInput { body },
     };
-    let prepared =
-        crate::hook::prepare::<UpdateComment>(ctx, &args.hook, variables).map_err(|error| {
-            match &typed {
-                Some(body) => draft::rescue(error, body, draft::Kind::Comment),
-                None => error,
-            }
-        })?;
+    let prepared = crate::hook::prepare::<UpdateComment>(ctx, &args.hook, variables)
+        .map_err(|error| draft::rescue(error, typed.as_deref(), draft::Kind::Comment))?;
     let Some(write) = prepared else {
         return Ok(());
     };

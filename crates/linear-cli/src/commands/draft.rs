@@ -29,11 +29,15 @@ pub enum Kind {
     Document,
 }
 
-/// `error`, the failure of the write `text` was typed for, with a hint
-/// saying where `text` is now saved and how to send it again. Its kind and
-/// exit status are unchanged. When saving fails the hint says so, and names
-/// no file.
-pub fn rescue(error: Error, text: &str, kind: Kind) -> Error {
+/// `error`, the failure of the write `typed` was typed for, with a hint
+/// saying where the text is now saved and how to send it again. Its kind
+/// and exit status are unchanged. When saving fails the hint says so, and
+/// names no file. With nothing typed (text given by flag or file, which the
+/// user still has) the error is returned as it is.
+pub fn rescue(error: Error, typed: Option<&str>, kind: Kind) -> Error {
+    let Some(text) = typed else {
+        return error;
+    };
     let what = match kind {
         Kind::Comment => "comment",
         Kind::WizardDescription => "description",

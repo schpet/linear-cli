@@ -241,10 +241,7 @@ pub fn prepare(
                 .collect(),
         }))
     };
-    run().map_err(|error| match &typed {
-        Some(body) => draft::rescue(error, body, draft::Kind::Comment),
-        None => error,
-    })
+    run().map_err(|error| draft::rescue(error, typed.as_deref(), draft::Kind::Comment))
 }
 
 /// Send the mutation once. A failure after the request may have reached
