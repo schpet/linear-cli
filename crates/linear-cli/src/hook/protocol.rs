@@ -10,7 +10,6 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::Op;
 use crate::commands::text_input;
 use crate::graphql::edit::Edit;
 use crate::graphql::operations::comment::{
@@ -249,12 +248,38 @@ fn protocol_version(_: &mut SchemaGenerator) -> Schema {
 
 /// The operations, under `op`, with what each writes: `workspace` first,
 /// then `id` for a write on something that exists, then `input`. Doc
-/// comments here become schema descriptions.
+/// comments here become schema descriptions. Each operation is declared
+/// here once: its [`Op`], its name and its place in [`Op::ALL`] come from
+/// the same row.
 macro_rules! writes {
     ($(
         $(#[doc = $doc:literal])+
         $variant:ident = $name:literal { $( #[doc = $field_doc:literal] $field:ident : $type:ty ),* $(,)? }
     )*) => {
+        /// A write a hook can be declared `on`: one per kind of change
+        /// `linear` sends to Linear, named `<entity>.<change>` after the
+        /// CLI's noun for what changes.
+        ///
+        /// The declaration order is the order of a hook's `on`, which its
+        /// trust digest hashes: `issue.create`, `issue.update` and
+        /// `comment.create` keep their relative order.
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub enum Op {
+            $( $variant, )*
+        }
+
+        impl Op {
+            /// Every operation, in declaration order.
+            pub const ALL: [Self; [$($name),*].len()] = [$( Self::$variant, )*];
+
+            /// The name a hook's `on` and a write's `op` use.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $name, )*
+                }
+            }
+        }
+
         #[derive(Serialize, JsonSchema)]
         #[serde(tag = "op")]
         pub enum Write {
