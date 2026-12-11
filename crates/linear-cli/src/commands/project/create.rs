@@ -98,7 +98,7 @@ fn create(ctx: &Ctx, args: &ProjectCreate) -> Result<()> {
     };
     let teams = common::prepare_teams(&teams, &scope)?;
     let question = format!("Create project \"{name}\"?");
-    if interactive && !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if interactive && !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     let client = ctx.client()?;

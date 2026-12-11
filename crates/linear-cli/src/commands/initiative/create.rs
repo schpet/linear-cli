@@ -40,7 +40,7 @@ fn create(ctx: &Ctx, args: &InitiativeCreate) -> Result<()> {
     }
     let input = validate(fields)?;
     let question = format!("Create initiative \"{}\"?", input.name);
-    if typed && !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if typed && !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     let client = ctx.client()?;

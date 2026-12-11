@@ -2,7 +2,7 @@
 use crate::cli::document::DocumentDelete;
 use crate::client::LinearClient;
 use crate::commands::bulk::{self, BulkInput, BulkResult, Found, Skipped, Verb};
-use crate::commands::outcome;
+use crate::commands::{confirm, outcome};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::common::IdVariables;
@@ -16,9 +16,7 @@ pub fn run(ctx: &Ctx, args: &DocumentDelete) -> Result<()> {
 
 fn delete(ctx: &Ctx, args: &DocumentDelete) -> Result<()> {
     crate::hook::preflight(ctx, &args.hook, &[Op::DocumentDelete], &[])?;
-    if !args.confirm.yes && !args.hook.dry_run {
-        ctx.require_tty("for confirmation", "--yes")?;
-    }
+    confirm::require_terminal(ctx, args.confirm.yes, &args.hook)?;
     let input = BulkInput::from(&args.bulk);
     if input.requested() {
         return delete_bulk(ctx, args, &input);
@@ -34,8 +32,8 @@ fn delete(ctx: &Ctx, args: &DocumentDelete) -> Result<()> {
             .ok_or_else(|| Error::not_found("Document", original))
     })?;
     let question = format!("Delete document \"{}\"?", document.title);
-    if !args.confirm.yes && !args.hook.dry_run && !ctx.confirm(&question, "--yes")? {
-        return outcome::canceled(ctx);
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
+        return Ok(());
     }
     let variables = IdVariables {
         id: document.id.inner().to_owned(),
@@ -73,8 +71,8 @@ fn delete_bulk(ctx: &Ctx, args: &DocumentDelete, input: &BulkInput<'_>) -> Resul
         return Err(bulk::none_found(&missing, "documents"));
     }
     let question = format!("Delete {}?", bulk::count(found.len(), "document"));
-    if !args.confirm.yes && !args.hook.dry_run && !ctx.confirm(&question, "--yes")? {
-        return outcome::canceled(ctx);
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
+        return Ok(());
     }
     let Some((items, approval)) =
         bulk::prepare(ctx, &args.hook, found, &missing, "document", |batch, id| {

@@ -24,9 +24,7 @@ pub fn run(ctx: &Ctx, args: &TeamDelete) -> Result<()> {
 fn delete(ctx: &Ctx, args: &TeamDelete) -> Result<()> {
     // A team with no issues moves none.
     crate::hook::preflight(ctx, &args.hook, &[Op::TeamDelete], &[Op::IssueUpdate])?;
-    if !args.confirm.yes && !args.hook.dry_run {
-        ctx.require_tty("for confirmation", "--yes")?;
-    }
+    confirm::require_terminal(ctx, args.confirm.yes, &args.hook)?;
     let scope = ctx.scope()?;
     let source = TeamReference::parse(&args.team, &scope)?;
     let target = args
@@ -62,7 +60,7 @@ fn delete(ctx: &Ctx, args: &TeamDelete) -> Result<()> {
         ),
         None => format!("Delete team \"{}: {}\"?", team.key, team.name),
     };
-    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     // Every move, then the delete, passes its hooks before any is sent.

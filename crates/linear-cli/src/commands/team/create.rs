@@ -26,7 +26,7 @@ fn create(ctx: &Ctx, args: &TeamCreate) -> Result<()> {
         }
         let input = ask(&ctx.prompter()?, args, optional)?;
         let question = format!("Create team \"{}\"?", input.name);
-        if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+        if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
             return Ok(());
         }
         input

@@ -32,9 +32,7 @@ fn delete(ctx: &Ctx, args: &LabelDelete) -> Result<()> {
     let team = team
         .map(|team| TeamReference::parse(&team, &ctx.scope()?))
         .transpose()?;
-    if !args.confirm.yes && !args.hook.dry_run {
-        ctx.require_tty("for confirmation", "--yes")?;
-    }
+    confirm::require_terminal(ctx, args.confirm.yes, &args.hook)?;
     let client = ctx.client()?;
     let (labels, team_key) = ctx.spin(true, async {
         if by_id {
@@ -59,7 +57,7 @@ fn delete(ctx: &Ctx, args: &LabelDelete) -> Result<()> {
         _ => choose(ctx, reference, &labels)?,
     };
     let question = format!("Delete label \"{}\"?", display(&label));
-    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     let variables = IdVariables {

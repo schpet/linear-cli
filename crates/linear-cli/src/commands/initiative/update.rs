@@ -56,7 +56,7 @@ fn update(ctx: &Ctx, args: &InitiativeUpdate) -> Result<()> {
             return outcome::unchanged(ctx, args.hook.dry_run, outcome::NO_CHANGES);
         }
         let question = format!("Save these changes to \"{}\"?", current.name);
-        if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+        if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
             return Ok(());
         }
         (id, changes)

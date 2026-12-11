@@ -59,7 +59,7 @@ fn create(ctx: &Ctx, args: &LabelCreate) -> Result<()> {
         }
     };
     let question = format!("Create label \"{}\"?", fields.name);
-    if typed && !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if typed && !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     let client = ctx.client()?;

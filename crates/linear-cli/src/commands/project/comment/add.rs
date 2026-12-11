@@ -42,13 +42,7 @@ fn add(ctx: &Ctx, args: &ProjectCommentAdd) -> Result<()> {
             let name = name.expect("the name is looked up for the editor");
             let question =
                 comment_add::question(&format!("project \"{name}\""), args.reply_to.as_deref());
-            match comment_add::write_in_editor(
-                ctx,
-                "",
-                args.confirm.yes,
-                args.hook.dry_run,
-                &question,
-            )? {
+            match comment_add::write_in_editor(ctx, "", args.confirm.yes, &args.hook, &question)? {
                 Some(body) => (body, Source::Typed),
                 None => return Ok(()),
             }
