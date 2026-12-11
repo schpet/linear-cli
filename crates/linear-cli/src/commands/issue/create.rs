@@ -50,10 +50,9 @@ fn create(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
         }
         fields.title = Some(ctx.prompter()?.text(Text::new("Title:").required())?);
     }
-    // A dry run sends nothing, so it asks for no confirmation.
     let confirm = Confirm {
         typed,
-        yes: args.confirm.yes || args.hook.dry_run,
+        yes: args.confirm.yes,
     };
     let mut ui = Prompts::new(ctx);
     create_with(
@@ -68,8 +67,8 @@ fn create(ctx: &Ctx, args: &IssueCreate) -> Result<()> {
 }
 
 /// Whether to ask before creating: after the `--interactive` wizard, or when
-/// the title was `typed` at a prompt, unless `yes` (`--yes` or `--dry-run`)
-/// was given.
+/// the title was `typed` at a prompt, unless `yes` (`--yes`) was given;
+/// a dry run asks nothing.
 #[derive(Clone, Copy)]
 struct Confirm {
     typed: bool,
@@ -111,7 +110,7 @@ fn create_with(
             "Create issue \"{}\" in {}?",
             prompted.title, prompted.team_key
         );
-        if !confirm::proceed(ctx, confirm.yes, &question)? {
+        if !confirm::proceed(ctx, confirm.yes, hook, &question)? {
             return Ok(());
         }
         ui.note(&header(&prompted.team_key))?;
@@ -134,7 +133,7 @@ fn create_with(
         if confirm.typed {
             let title = fields.title.as_deref().unwrap_or_default();
             let question = format!("Create issue \"{title}\" in {}?", assembled.team_display);
-            if !confirm::proceed(ctx, confirm.yes, &question)? {
+            if !confirm::proceed(ctx, confirm.yes, hook, &question)? {
                 return Ok(());
             }
         }

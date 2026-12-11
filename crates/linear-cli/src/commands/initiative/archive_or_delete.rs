@@ -3,7 +3,7 @@
 use crate::cli::HookArgs;
 use crate::client::LinearClient;
 use crate::commands::bulk::{self, BulkInput, BulkResult, Found, Skipped, Verb};
-use crate::commands::outcome;
+use crate::commands::{confirm, outcome};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result};
 use crate::graphql::operations::common::IdVariables;
@@ -68,9 +68,7 @@ const PERMANENT: &str = "\n⚠️  This action is PERMANENT and cannot be undone
 
 pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
     mode.preflight(ctx, request.hook)?;
-    if !request.yes && !request.hook.dry_run {
-        ctx.require_tty("for confirmation", "--yes")?;
-    }
+    confirm::require_terminal(ctx, request.yes, request.hook)?;
     if request.bulk.requested() {
         return run_bulk(ctx, mode, request);
     }
@@ -98,7 +96,7 @@ pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
             details.name, details.linked_projects
         ))?;
     }
-    if !request.yes && !request.hook.dry_run && !confirm_single(ctx, mode, &details.name)? {
+    if confirm::asks(request.yes, request.hook) && !confirm_single(ctx, mode, &details.name)? {
         return outcome::canceled(ctx);
     }
     let mut batch = Batch::new(ctx, request.hook)?;
@@ -176,8 +174,8 @@ fn run_bulk(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
         Mode::Archive => format!("Archive {count}?"),
         Mode::Delete => format!("Permanently delete {count}?"),
     };
-    if !request.yes && !request.hook.dry_run && !ctx.confirm(&question, "--yes")? {
-        return outcome::canceled(ctx);
+    if !confirm::proceed(ctx, request.yes, request.hook, &question)? {
+        return Ok(());
     }
     // An archived initiative proposes no write, so no hook runs for it.
     let Some((items, approval)) = bulk::prepare(

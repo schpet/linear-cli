@@ -22,7 +22,7 @@ fn delete(ctx: &Ctx, args: &IssueRelationDelete) -> Result<()> {
     let client = ctx.client()?;
     let id = ctx.spin(true, find(client, args.relation_type, &a, &b))?;
     let question = format!("Delete relation {label}?");
-    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     let variables = DeleteVariables { id };

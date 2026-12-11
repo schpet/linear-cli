@@ -1,7 +1,7 @@
 //! `initiative unarchive`: find the archived initiative, confirm, restore it.
 use crate::cli::initiative::InitiativeUnarchive;
 use crate::client::LinearClient;
-use crate::commands::outcome;
+use crate::commands::{confirm, outcome};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::initiative::{
@@ -18,9 +18,7 @@ pub fn run(ctx: &Ctx, args: &InitiativeUnarchive) -> Result<()> {
 fn unarchive(ctx: &Ctx, args: &InitiativeUnarchive) -> Result<()> {
     // An initiative that is not archived proposes no write.
     crate::hook::preflight(ctx, &args.hook, &[], &[Op::InitiativeUnarchive])?;
-    if !args.confirm.yes && !args.hook.dry_run {
-        ctx.require_tty("for confirmation", "--yes")?;
-    }
+    confirm::require_terminal(ctx, args.confirm.yes, &args.hook)?;
     let original = &args.initiative_id;
     let reference = super::common::reference(ctx, original)?;
     let client = ctx.client()?;
@@ -36,8 +34,8 @@ fn unarchive(ctx: &Ctx, args: &InitiativeUnarchive) -> Result<()> {
         );
     }
     let question = format!("Unarchive initiative \"{}\"?", detail.name);
-    if !args.confirm.yes && !args.hook.dry_run && !ctx.confirm(&question, "--yes")? {
-        return outcome::canceled(ctx);
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
+        return Ok(());
     }
     let variables = UnarchiveVariables {
         id: detail.id.inner().to_owned(),

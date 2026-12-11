@@ -7,8 +7,8 @@ use crate::graphql::operations::common::IdVariables;
 use crate::hook::{self, Approval, Batch, Op, Prepared};
 use crate::{
     commands::bulk::{self, BulkInput, BulkResult, Found, Skipped, Verb},
-    commands::outcome,
     commands::team_key::configured_team_key,
+    commands::{confirm, outcome},
     ctx::Ctx,
     error::{Error, Result},
     graphql::operations::issue::*,
@@ -25,9 +25,7 @@ pub struct Request<'a> {
 
 pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
     mode.preflight(ctx, request.hook)?;
-    if !request.yes && !request.hook.dry_run {
-        ctx.require_tty("for confirmation", "--yes")?;
-    }
+    confirm::require_terminal(ctx, request.yes, request.hook)?;
     if request.bulk.requested() {
         return run_bulk(ctx, mode, request);
     }
@@ -55,8 +53,8 @@ pub fn run(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
     }
     let (title, done) = mode.action(details.state);
     let question = format!("{title} issue \"{}\"?", details.name());
-    if !request.yes && !request.hook.dry_run && !ctx.confirm(&question, "--yes")? {
-        return outcome::canceled(ctx);
+    if !confirm::proceed(ctx, request.yes, request.hook, &question)? {
+        return Ok(());
     }
     let mut batch = Batch::new(ctx, request.hook)?;
     // The identifier Linear gives, not the one typed: a moved issue's old
@@ -106,8 +104,8 @@ fn run_bulk(ctx: &Ctx, mode: Mode, request: &Request<'_>) -> Result<()> {
         return Err(bulk::none_found(&missing, "issues"));
     }
     let question = format!("{} {}?", mode.title(), bulk::count(found.len(), "issue"));
-    if !request.yes && !request.hook.dry_run && !ctx.confirm(&question, "--yes")? {
-        return outcome::canceled(ctx);
+    if !confirm::proceed(ctx, request.yes, request.hook, &question)? {
+        return Ok(());
     }
     // An issue the mode leaves as it is proposes no write, so no hook runs
     // for it; nor does an issue already named, under another identifier.

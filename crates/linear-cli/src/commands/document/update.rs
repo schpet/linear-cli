@@ -80,10 +80,10 @@ fn update(ctx: &Ctx, args: &DocumentUpdate) -> Result<()> {
         // asked for it with --edit.
         if input.content.is_some()
             && ctx.interactive()
-            && !args.hook.dry_run
             && !confirm::proceed(
                 ctx,
                 args.confirm.yes,
+                &args.hook,
                 &format!("Save the edited text of \"{}\"?", document.title),
             )?
         {

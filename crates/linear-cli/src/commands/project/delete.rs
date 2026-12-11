@@ -26,7 +26,7 @@ fn delete(ctx: &Ctx, args: &ProjectDelete) -> Result<()> {
         Ok::<_, Error>(data.project)
     })?;
     let question = format!("Delete project \"{}\"?", project.name);
-    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     let variables = DeleteProjectVariables {

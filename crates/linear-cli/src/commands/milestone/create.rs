@@ -39,7 +39,7 @@ fn create(ctx: &Ctx, args: &MilestoneCreate) -> Result<()> {
     let (project_id, project_name) = ctx.spin(true, async {
         let id = refs::project::resolve(client, &project).await?;
         // Only the confirmation names the project; --dry-run asks none.
-        let name = if typed && !args.confirm.yes && !args.hook.dry_run {
+        let name = if typed && confirm::asks(args.confirm.yes, &args.hook) {
             Some(refs::project::name(client, &id).await?)
         } else {
             None
@@ -64,7 +64,7 @@ fn create(ctx: &Ctx, args: &MilestoneCreate) -> Result<()> {
             "Create milestone \"{}\" in project \"{project_name}\"?",
             input.name
         );
-        if !confirm::proceed(ctx, args.confirm.yes, &question)? {
+        if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
             return Ok(());
         }
     }

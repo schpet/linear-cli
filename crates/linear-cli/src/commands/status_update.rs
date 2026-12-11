@@ -93,8 +93,8 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
     let client = ctx.client()?;
     // Content typed on the terminal is confirmed, naming the target;
     // --dry-run asks nothing.
-    let asks =
-        !args.confirm.yes && !args.hook.dry_run && (interactive || (body.is_none() && terminal));
+    let asks = confirm::asks(args.confirm.yes, &args.hook)
+        && (interactive || (body.is_none() && terminal));
     let given = body.is_some();
     let (id, shown) = ctx.spin(true, async {
         let (id, shown) = match &reference {
@@ -150,10 +150,10 @@ pub fn create(ctx: &Ctx, target: Target<'_>, args: &StatusUpdateArgs) -> Result<
         (body, args.health, false, false)
     };
     if typed
-        && !args.hook.dry_run
         && !confirm::proceed(
             ctx,
             args.confirm.yes,
+            &args.hook,
             &format!(
                 "Post this update to {}?",
                 shown.as_deref().unwrap_or(original)
@@ -344,7 +344,7 @@ pub fn edit(ctx: &Ctx, kind: Kind, args: &StatusUpdateEdit) -> Result<()> {
                 ctx,
                 &existing,
                 args.confirm.yes,
-                args.hook.dry_run,
+                &args.hook,
                 "Save the edited update?",
             )? {
                 Some(body) => (Some(body), true),

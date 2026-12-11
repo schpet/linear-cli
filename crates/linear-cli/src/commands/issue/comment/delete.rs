@@ -25,7 +25,7 @@ fn delete(ctx: &Ctx, args: &IssueCommentDelete) -> Result<()> {
     let comment = data
         .comment
         .ok_or_else(|| Error::not_found("Comment", id))?;
-    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question(&comment))? {
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question(&comment))? {
         return Ok(());
     }
     let variables = DeleteCommentVariables { id: id.clone() };

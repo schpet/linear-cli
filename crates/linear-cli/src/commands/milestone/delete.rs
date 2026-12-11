@@ -28,7 +28,7 @@ fn delete(ctx: &Ctx, args: &MilestoneDelete) -> Result<()> {
         "Delete milestone \"{}\" of project \"{}\"?",
         milestone.name, milestone.project.name
     );
-    if !args.hook.dry_run && !confirm::proceed(ctx, args.confirm.yes, &question)? {
+    if !confirm::proceed(ctx, args.confirm.yes, &args.hook, &question)? {
         return Ok(());
     }
     let Some(write) = crate::hook::prepare::<DeleteProjectMilestone>(ctx, &args.hook, variables)?

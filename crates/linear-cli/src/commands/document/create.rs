@@ -85,10 +85,10 @@ fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
         };
     }
     if typed
-        && !args.hook.dry_run
         && !confirm::proceed(
             ctx,
             args.confirm.yes,
+            &args.hook,
             &format!("Create document \"{title}\"?"),
         )?
     {

@@ -37,13 +37,7 @@ fn add(ctx: &Ctx, args: &DocumentCommentAdd) -> Result<()> {
                 &format!("document \"{}\"", target.title),
                 args.reply_to.as_deref(),
             );
-            match comment_add::write_in_editor(
-                ctx,
-                "",
-                args.confirm.yes,
-                args.hook.dry_run,
-                &question,
-            )? {
+            match comment_add::write_in_editor(ctx, "", args.confirm.yes, &args.hook, &question)? {
                 Some(body) => (body, Source::Typed),
                 None => return Ok(()),
             }

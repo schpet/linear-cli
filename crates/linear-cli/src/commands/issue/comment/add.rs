@@ -51,8 +51,7 @@ fn add(ctx: &Ctx, args: &IssueCommentAdd) -> Result<()> {
     }
     let (text, source) = if editor {
         let question = comment_add::question(&identifier, args.reply_to.as_deref());
-        match comment_add::write_in_editor(ctx, "", args.confirm.yes, args.hook.dry_run, &question)?
-        {
+        match comment_add::write_in_editor(ctx, "", args.confirm.yes, &args.hook, &question)? {
             Some(body) => (Some(body), Source::Typed),
             None => return Ok(()),
         }

@@ -33,7 +33,7 @@ fn update(ctx: &Ctx, args: &IssueCommentUpdate) -> Result<()> {
                 ctx,
                 &existing,
                 args.confirm.yes,
-                args.hook.dry_run,
+                &args.hook,
                 "Save the edited comment?",
             )? {
                 Some(body) => (body, Source::Typed),

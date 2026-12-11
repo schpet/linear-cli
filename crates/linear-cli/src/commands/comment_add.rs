@@ -78,14 +78,14 @@ pub fn require_editor(ctx: &Ctx) -> Result<()> {
 }
 
 /// The body written in the editor, starting from `initial`, once the user
-/// confirms `question`; `yes` (`--yes`) or `dry_run` (`--dry-run`, which
-/// sends nothing) skip the question. `None` when the editor is left empty
-/// or unchanged, or the user declines; that is already reported.
+/// confirms `question`, unless `yes` (`--yes`) or a dry run skips it.
+/// `None` when the editor is left empty or unchanged, or the user declines;
+/// that is already reported.
 pub fn write_in_editor(
     ctx: &Ctx,
     initial: &str,
     yes: bool,
-    dry_run: bool,
+    hook: &HookArgs,
     question: &str,
 ) -> Result<Option<String>> {
     let Some(body) = text_input::edited_markdown(&ctx.edit_text(initial)?) else {
@@ -94,10 +94,10 @@ pub fn write_in_editor(
         return Ok(None);
     };
     if Some(&body) == text_input::edited_markdown(initial).as_ref() {
-        outcome::unchanged(ctx, dry_run, outcome::NO_CHANGES)?;
+        outcome::unchanged(ctx, hook.dry_run, outcome::NO_CHANGES)?;
         return Ok(None);
     }
-    if !confirm::proceed(ctx, yes || dry_run, question)? {
+    if !confirm::proceed(ctx, yes, hook, question)? {
         return Ok(None);
     }
     Ok(Some(body))
