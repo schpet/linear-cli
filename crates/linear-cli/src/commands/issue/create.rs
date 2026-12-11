@@ -144,10 +144,7 @@ fn create_with(
     let prepared = crate::hook::prepare::<crate::graphql::operations::issue::CreateIssue>(
         ctx, hook, variables,
     )
-    .map_err(|error| match &typed {
-        Some(text) => draft::rescue(error, text, draft::Kind::WizardDescription),
-        None => error,
-    });
+    .map_err(|error| draft::rescue(error, typed.as_deref(), draft::Kind::WizardDescription));
     let Some(write) = prepared? else {
         return Ok(());
     };

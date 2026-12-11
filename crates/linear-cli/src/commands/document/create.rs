@@ -117,13 +117,8 @@ fn create(ctx: &Ctx, args: &DocumentCreate) -> Result<()> {
             release_id: input.release_id,
         },
     };
-    let prepared =
-        crate::hook::prepare::<CreateDocument>(ctx, &args.hook, variables).map_err(|error| {
-            match &typed_content {
-                Some(text) => draft::rescue(error, text, draft::Kind::Document),
-                None => error,
-            }
-        });
+    let prepared = crate::hook::prepare::<CreateDocument>(ctx, &args.hook, variables)
+        .map_err(|error| draft::rescue(error, typed_content.as_deref(), draft::Kind::Document));
     let Some(write) = prepared? else {
         return Ok(());
     };
