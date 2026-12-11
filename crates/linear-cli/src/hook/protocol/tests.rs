@@ -199,7 +199,7 @@ fn op_of<M: Covered>(variables: &M::Variables) {
             .expect("encodes");
     assert_eq!(envelope["op"], M::OP.name());
     assert_eq!(
-        serde_json::from_value::<Op>(envelope["op"].clone()).expect("an op"),
+        Op::from_name(envelope["op"].as_str().expect("a name")).expect("an op"),
         M::OP
     );
     assert_eq!(envelope["v"], 1);
