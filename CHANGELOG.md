@@ -23,6 +23,20 @@
 
 - `issue comment add --attach` escapes each file's name and encodes its URL in the link it adds, so a file name can no longer add other Markdown to the comment
 
+## [4.2.0-alpha.3] - 2026-12-11
+
+### Added
+
+- `project-update update` and `initiative-update update` edit a status update's text, health or both, by the ID `list --json` prints. Only what you pass changes, and with no flags on a terminal the current text opens in your editor
+- Pre-write hooks run on every write `linear` sends to Linear, not only issues and comments: documents, projects, milestones, status updates, initiatives and their project links, labels, teams, relations, links, attachments, uploads, and every archive, delete, resolve and comment edit, each as its own operation named `<thing>.<change>` (see the table in [docs/hooks.md](docs/hooks.md#operations)). Every write command takes `--dry-run` and `--skip-hook`. A rewrite can replace the Markdown any write sends, on creates and updates alike: an issue's or milestone's description, a comment's or status update's body, a document's or project's content. Only `linear api` sends writes without hooks. A status update, comment edit or document text typed in the editor is saved to a file when a hook refuses it, as a new comment is
+
+### Changed
+
+- A command that sends several writes runs the hooks on all of them before it sends any, so a refusal leaves everything as it was: deleting several issues sends nothing when a hook refuses the last, `project create --initiative` checks the project's initiative links before it creates the project, and `team delete --move-issues` checks every move and the deletion first. With `--dry-run`, such a command prints one JSON object per write, in the order it would send them, and no command asks for confirmation
+- `issue attach --comment` proposes its comment as `comment.create`, as before, and then the attachment as `attachment.create` carrying the comment as `commentBody`; `issue attach` and `issue comment add --attach` propose each file as `file.upload` before the comment, and no longer upload a file that changed after its hooks ran. `issue attach` takes `--dry-run` and `--skip-hook` without `--comment`
+- `issue comment update`, `delete`, `resolve` and `unresolve`, `--reply-to` on every `comment add`, and `milestone update` and `delete` refuse a comment or milestone ID that is not a UUID as a usage error (exit status 2) before anything else runs, a pasted URL included, which exited 1 before
+- A rewrite on an operation that can only be checked is reported with the operations it can be on, in place of "a rewrite can only be on `comment.create` and `issue.create`". A rewrite that prints text the write doesn't send names the field: "printed `body`, but this project-update.update sends none"
+
 ## [4.2.0-alpha.2] - 2026-12-09
 
 ### Added
