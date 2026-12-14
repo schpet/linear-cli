@@ -10,11 +10,10 @@
 # succeeded on a tag push: a failed release leaves both branches where they
 # were, and rerunning the release once it is fixed moves them. A branch only
 # ever fast-forwards to the release's tagged commit. A release older than the
-# branch, such as a rerun of an earlier release, leaves it alone; one that
-# isn't on the branch's history fails this run. The `channels` ruleset blocks
-# deleting the branches and pushing anything but a fast-forward to them.
-#
-# The branches must exist before the first run (see CONTRIBUTING.md).
+# branch, such as a rerun of an earlier release, leaves it alone; one
+# whose history has diverged from the branch fails this run. The `channels`
+# ruleset blocks deleting the branches and pushing anything but a fast-forward
+# to them.
 name: Release channels
 
 on:
@@ -68,7 +67,7 @@ jobs:
           advance() {
             local branch=$1 current status
             if ! current=$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha); then
-              echo "::error::can't read the $branch branch; CONTRIBUTING.md says how to create it"
+              echo "::error::could not read the $branch branch of $repo; see the GitHub API error above"
               exit 1
             fi
             status=$(gh api "repos/$repo/compare/$current...$SHA" --jq .status)
@@ -80,7 +79,7 @@ jobs:
                 echo "$branch moved from $current to $TAG ($SHA)"
                 ;;
               *)
-                echo "::error::$TAG ($SHA) is not on $branch's history ($current, $status); move $branch by hand"
+                echo "::error::cannot fast-forward $branch ($current) to $TAG ($SHA): their histories compare as $status. Verify the intended release commit"
                 exit 1
                 ;;
             esac
