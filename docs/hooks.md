@@ -1,6 +1,6 @@
 # Pre-write hooks
 
-A pre-write hook is a program you write that `linear` runs before it sends a write to Linear: it can refuse the write or, where the write sends Markdown, such as a comment's body or a document's content, rewrite that text.
+A pre-write hook is a program you write that `linear` runs before it sends a write to Linear: it can refuse the write, or print it back with its Markdown changed, such as a comment's body or a document's content.
 
 ## Why use them
 
@@ -147,9 +147,9 @@ A broken hook stops only the writes it would have run on:
 
 Every write `linear` sends to your workspace's data is one operation, and runs the hooks on it. Only `linear api` sends its own requests, without hooks. `config`, `skill` and `template` change only local files, and `auth` manages your login, including revoking an OAuth login at Linear on `auth logout`; none of them runs hooks.
 
-An operation is named `<thing>.<change>`, after the command's noun for what changes. A command that sends several writes proposes each one, and a hook only receives those in its `on`. Where a write sends Markdown, a rewrite can replace that one field; every other operation can only be checked.
+An operation is named `<thing>.<change>`, after the command's noun for what changes. A command that sends several writes proposes each one, and a hook only receives those in its `on`. Where a write sends Markdown, a rewrite can change that one field; every other operation can only be checked.
 
-| operation | commands | a rewrite replaces |
+| operation | commands | a rewrite can change |
 | --- | --- | --- |
 | `issue.create` | `issue create`, including `-i` and `--start` | `description` |
 | `issue.update` | `issue update`; `issue start`, `issue complete`, `issue cancel`, `issue git start` and `issue jj start` when they change the issue's state; `team delete --move-issues`, once per issue moved | `description` |
@@ -174,7 +174,7 @@ An operation is named `<thing>.<change>`, after the command's noun for what chan
 | `label.create`, `label.delete` | `label create`, `label delete` | |
 | `team.create`, `team.delete` | `team create`, `team delete` | |
 
-- A field a rewrite replaces is the one Linear documents as Markdown. A project's, initiative's, label's or team's `description` is a plain summary, not Markdown, so it can't be rewritten; check it instead.
+- The field a rewrite can change is the one Linear documents as Markdown. A project's, initiative's, label's or team's `description` is a plain summary, not Markdown, so it can't be rewritten; check it instead.
 - A command proposes only the writes it will send. When it leaves something as it is, for example `issue start` on an issue that is already started, `initiative archive` on an archived initiative, or `project update` with the initiatives a project already has, there is no write, so no hook runs and none needs to be trusted; with `--dry-run` the command prints nothing on stdout and says so on stderr when it proposes nothing.
 - `issue git start` and `issue jj start` run the hooks before they create or check out the branch or change, so a refusal leaves your repository as it was.
 - `issue attach --comment` adds the comment with the attachment, in one write to Linear, so it is proposed twice: as the `comment.create` every comment is, which a comment rewrite can change, then as the `attachment.create` that carries it, as `commentBody`. The comment is sent once.
@@ -222,7 +222,7 @@ The program's exit status decides the outcome:
 
 | exit status | outcome |
 | --- | --- |
-| `0` | accept. A check must print nothing. A rewrite prints nothing to leave the write as it is, or the text it replaces. Stderr is discarded. |
+| `0` | accept. A check must print nothing. A rewrite prints the write back with its text changed, or nothing to leave it as it is. Stderr is discarded. |
 | `2` | refuse. Stderr is shown, and the command exits with status 6. |
 | anything else, a signal, or a timeout | failure. The command exits with status 1. |
 
@@ -230,22 +230,28 @@ A hook may write at most 1 MiB to stdout and 1 MiB to stderr. Past either limit 
 
 0 and 2 are the only outcomes, and that won't change: every other exit status is a failure, now and in later versions. New kinds of results, if any, will come as JSON on stdout.
 
-A rewrite that changes the write prints one JSON object naming only the text it replaces, under its name in `input`, the field the [operations table](#operations) gives:
+A rewrite prints back the object it read, with the text changed. The field it can change is in the [operations table](#operations). In shell, for a comment:
 
-```json
-{"body": "Fixed in #42.\n\n---\n_Written with Claude Opus 5.5._"}
+```sh
+jq '.input.body += "\n\n_Written by a bot._"'
 ```
 
-- The text must be a non-blank string. Any other key, a repeated key, `null`, more than one value, or output that is only whitespace is a failure. A trailing newline is fine.
-- A rewrite can't change anything else: not what a comment is on, nor an issue's title, team, labels or template.
-- A rewrite replaces only text the write sends. An update that leaves the text as it is, such as `issue update --priority 1` or a status update edit that changes only its health, doesn't send it, and a new issue without a description gets one from the team's template once Linear receives it. A rewrite that prints text when its field is absent from `input` fails, so print nothing then.
-- The new text is normalized the way `--body-file` and `--description-file` input is: every leading byte order mark is removed, and trailing whitespace is trimmed.
+Or in JavaScript:
+
+```js
+const rewrite = ({ input, ...rest }) => ({ ...rest, input: { ...input, body: credit(input.body) } });
+```
+
+- Only the text can change, not what a comment is on, nor an issue's title, team or labels. Changing anything else, or adding a key, is a failure that names it.
+- A key left out stays as it was, so a hook that drops keys it doesn't know loses nothing. `input` itself is required.
+- A rewrite can't add text the write doesn't send. `issue update --priority 1` and a status update edit that changes only its health send none, and a new issue without a description gets one from the team's template. Print those back unchanged.
+- New text can't be blank. It is normalized the way `--body-file` input is: leading byte order marks are removed, and trailing whitespace is trimmed.
 
 The program runs in the current directory with your environment as `linear` received it. Values from a `.env` file and stored credentials are not passed on. It has 30 seconds to finish before it is killed, and a background process still holding its stdout open is a failure. Use `$(dirname "$0")` to find files next to it.
 
 ### Schema and compatibility
 
-`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. Its root describes what a hook reads on stdin, one branch per operation, and each branch's description names the definition of what a rewrite of it prints, `#/$defs/<Thing><Change>Rewrite` such as `#/$defs/DocumentUpdateRewrite`, or says it can only be checked. A rewrite of `comment.create` prints `#/$defs/CommentRewrite`. Save it beside the hook:
+`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. It describes the write a hook reads, which is also what a rewrite prints back, with one branch per operation whose description names the field a rewrite can change. Save it beside the hook:
 
 ```sh
 linear hook schema > hook.schema.json
@@ -253,13 +259,13 @@ linear hook schema > hook.schema.json
 
 Releases starting with the first one that has the command also publish it at `https://raw.githubusercontent.com/schpet/linear-cli/v<version>/docs/hook.schema.json`.
 
-- The stdin schema is open: no object in it forbids extra keys, so a hook that validates its input keeps working when `linear` adds one. What a rewrite prints is closed: each definition has its one key, such as `body` for `CommentRewrite`.
+- The schema is open: no object in it forbids extra keys, so a hook that validates its input keeps working when `linear` adds one. It describes whole writes: a rewrite that leaves keys out is accepted, but doesn't validate against it.
 - Within `v: 1`, changes are only additive: new keys, new operations and new optional fields. A field keeps its meaning, and a flag keeps filling the same field.
 - A change that could break a hook would be a version 2, and a hook only gets it by asking for it in its config. A hook that doesn't ask keeps getting version 1.
 - The schema describes each field's shape, not which combinations a command sends: the schema lets `labelIds` be absent from an `issue.create`, though `issue create` always sends it.
 - Kept in the hook's directory, the schema file is part of the trust digest.
 
-The examples here validate stdin with zod's `z.fromJSONSchema`, which zod marks experimental. If it gives you trouble, ajv's draft 2020-12 build (`import { Ajv2020 } from "npm:ajv@8/dist/2020.js"`) reads the same file: after `const ajv = new Ajv2020().addSchema(schema, "hook")`, `ajv.getSchema("hook")` validates stdin and `ajv.getSchema("hook#/$defs/CommentRewrite")` a rewrite.
+The quick start validates stdin with zod's `z.fromJSONSchema`, which zod marks experimental. If it gives you trouble, ajv's draft 2020-12 build (`import { Ajv2020 } from "npm:ajv@8/dist/2020.js"`) reads the same file: `new Ajv2020().compile(schema)` validates stdin.
 
 ## Order
 
@@ -320,7 +326,7 @@ A hook sees only the write and its environment, which is the one `linear` was ru
 
 ## Example: credit AI-written text
 
-This global rewrite adds a footer naming the agent that wrote a comment, an issue, a document or a status update, and its session, such as ``_Written with Claude Code, session `3f2a9c1e-…`._``, so a reader can find the transcript later. Coding agents export their session ID to every command they run, and a hook gets `linear`'s environment, so the hook needs nothing from the caller: Claude Code sets `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`, and pi `PI_SESSION_ID` and `PI_MODEL`. An agent started by another inherits the outer one's variables, so the hook checks Codex and pi, which are usually the inner ones, before Claude Code. With none of them set, a person wrote it, and the hook prints nothing. It never refuses.
+This global rewrite adds a footer naming the agent that wrote a comment, an issue, a document or a status update, and its session, such as ``_Written with Claude Code, session `3f2a9c1e-…`._``, so a reader can find the transcript later. Coding agents export their session ID to every command they run, and a hook gets `linear`'s environment, so the hook needs nothing from the caller: Claude Code sets `CLAUDE_CODE_SESSION_ID`, Codex `CODEX_THREAD_ID`, and pi `PI_SESSION_ID` and `PI_MODEL`. An agent started by another inherits the outer one's variables, so the hook checks Codex and pi, which are usually the inner ones, before Claude Code. With none of them set, a person wrote it, and the hook prints it back unchanged. It never refuses.
 
 ```toml
 # ~/.config/linear/linear.toml
@@ -329,51 +335,30 @@ on = ["comment.create", "issue.create", "document.create", "project-update.creat
 rewrite = "~/.config/linear/hooks/credit/run"
 ```
 
-Because it runs on every command that writes one of them, it works the same for every agent. It reads `op` to find the field to credit, checks its input against the schema, and checks its output against that operation's definition. A new issue without a description keeps the team's template, uncredited. It credits new text only: an edit keeps the footer the text already has.
+Because it runs on every command that writes one of them, it works the same for every agent. A new issue without a description keeps the team's template, uncredited. It credits new text only: an edit keeps the footer the text already has.
 
-```ts
-#!/usr/bin/env -S deno run --quiet --allow-env=CODEX_THREAD_ID,PI_SESSION_ID,PI_MODEL,CLAUDE_CODE_SESSION_ID
-// ~/.config/linear/hooks/credit/run, with hook.schema.json beside it
-import { z } from "npm:zod@^4";
-import imported from "./hook.schema.json" with { type: "json" };
-
-// The round trip drops the literal types TypeScript infers for a JSON import.
-const schema = JSON.parse(JSON.stringify(imported));
-const Protocol = z.fromJSONSchema(schema); // experimental in zod
-const output = (name: string) => z.fromJSONSchema({ $defs: schema.$defs, $ref: `#/$defs/${name}` });
-// Each operation in `on`: the field it sends its Markdown in, and what a rewrite prints.
-const FIELDS: Record<string, [string, string]> = {
-  "comment.create": ["body", "CommentRewrite"],
-  "issue.create": ["description", "IssueCreateRewrite"],
-  "document.create": ["content", "DocumentCreateRewrite"],
-  "project-update.create": ["body", "ProjectUpdateCreateRewrite"],
-  "initiative-update.create": ["body", "InitiativeUpdateCreateRewrite"],
-};
-const envelope = Protocol.pipe(z.object({ op: z.string(), input: z.record(z.string(), z.unknown()) }))
-  .parse(JSON.parse(await new Response(Deno.stdin.readable).text()));
-const [field, rewrite] = FIELDS[envelope.op] ?? [];
-if (!field) throw new Error(`credit: not configured for ${envelope.op}`);
-const text = z.string().optional().parse(envelope.input[field]);
-if (text === undefined) Deno.exit(0); // no text sent, such as a new issue that uses the template
+```js
+#!/usr/bin/env -S deno run --quiet --allow-env
+// ~/.config/linear/hooks/credit/run
 
 // An agent started by another inherits the outer one's variables, so check the
 // ones usually started from inside another agent first.
-const env = (name: string) => Deno.env.get(name);
-const pi = env("PI_MODEL") ? `pi (${env("PI_MODEL")})` : "pi";
+const env = (name) => Deno.env.get(name);
 const [agent, session] = env("CODEX_THREAD_ID") ? ["Codex", env("CODEX_THREAD_ID")]
-  : env("PI_SESSION_ID") ? [pi, env("PI_SESSION_ID")]
-  : env("CLAUDE_CODE_SESSION_ID") ? ["Claude Code", env("CLAUDE_CODE_SESSION_ID")]
-  : [];
-if (!agent) Deno.exit(0); // a person wrote it: send as written
-
+  : env("PI_SESSION_ID") ? [`pi (${env("PI_MODEL") ?? "unknown model"})`, env("PI_SESSION_ID")]
+  : ["Claude Code", env("CLAUDE_CODE_SESSION_ID")];
 const footer = `---\n_Written with ${agent}, session \`${session}\`._`;
-const credit = (text: string) => {
-  text = text.trimEnd();
-  if (text.endsWith(footer)) Deno.exit(0); // already credited
-  return text === "" ? footer : `${text}\n\n${footer}`;
-};
 
-console.log(JSON.stringify(output(rewrite).parse({ [field]: credit(text) })));
+const write = JSON.parse(await new Response(Deno.stdin.readable).text());
+// The field each operation in `on` sends its Markdown in.
+const field = ["body", "content", "description"].find((name) => name in write.input);
+const text = write.input[field]?.trimEnd();
+
+// No session: a person wrote it. No text: such as a new issue that uses the template.
+if (session && text && !text.endsWith(footer)) {
+  write.input[field] = `${text}\n\n${footer}`;
+}
+console.log(JSON.stringify(write));
 ```
 
 To have a person approve the final text before it is sent, preview it, show it to them, then send the approved file. Show it only when the preview succeeded: a failed preview still leaves an empty `approved.md`, and an empty file sends no text at all.

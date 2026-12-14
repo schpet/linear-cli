@@ -540,7 +540,7 @@ linear hook trust eng-intake
 # Skip one hook for one command
 linear issue comment add ENG-123 --body "Done." --skip-hook credit
 
-# Save the JSON Schema of what a hook reads and what a rewrite prints
+# Save the JSON Schema of the writes a hook reads
 linear hook schema > hook.schema.json
 ```
 

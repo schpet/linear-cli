@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "linear hook input",
-  "description": "The write a command proposes, which a pre-write hook reads on stdin: one per mutation the command sends. Each operation's description names what a rewrite of it prints, under `$defs`, or says it can only be checked; a rewrite prints nothing to leave the write unchanged.",
+  "description": "The write a command proposes, which a pre-write hook reads on stdin: one per mutation the command sends. A rewrite prints the same object back with its text changed, or nothing to leave the write unchanged. Each operation's description names the field a rewrite can change, or says it can only be checked.",
   "type": "object",
   "oneOf": [
     {
@@ -33,7 +33,7 @@
         "workspace",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/IssueCreateRewrite`."
+      "description": "A rewrite can change `input.description`."
     },
     {
       "type": "object",
@@ -69,7 +69,7 @@
         "id",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/IssueUpdateRewrite`."
+      "description": "A rewrite can change `input.description`."
     },
     {
       "type": "object",
@@ -208,7 +208,7 @@
         "workspace",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/CommentRewrite`. Also the comment `issue attach --comment` adds with its attachment."
+      "description": "A rewrite can change `input.body`. Also the comment `issue attach --comment` adds with its attachment."
     },
     {
       "type": "object",
@@ -244,7 +244,7 @@
         "id",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/CommentUpdateRewrite`."
+      "description": "A rewrite can change `input.body`."
     },
     {
       "type": "object",
@@ -543,7 +543,7 @@
         "workspace",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/DocumentCreateRewrite`."
+      "description": "A rewrite can change `input.content`."
     },
     {
       "type": "object",
@@ -579,7 +579,7 @@
         "id",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/DocumentUpdateRewrite`."
+      "description": "A rewrite can change `input.content`."
     },
     {
       "type": "object",
@@ -646,7 +646,7 @@
         "workspace",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/ProjectCreateRewrite`."
+      "description": "A rewrite can change `input.content`."
     },
     {
       "type": "object",
@@ -682,7 +682,7 @@
         "id",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/ProjectUpdateRewrite`."
+      "description": "A rewrite can change `input.content`."
     },
     {
       "type": "object",
@@ -749,7 +749,7 @@
         "workspace",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/ProjectUpdateCreateRewrite`."
+      "description": "A rewrite can change `input.body`."
     },
     {
       "type": "object",
@@ -785,7 +785,7 @@
         "id",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/ProjectUpdateUpdateRewrite`."
+      "description": "A rewrite can change `input.body`."
     },
     {
       "type": "object",
@@ -816,7 +816,7 @@
         "workspace",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/MilestoneCreateRewrite`."
+      "description": "A rewrite can change `input.description`."
     },
     {
       "type": "object",
@@ -852,7 +852,7 @@
         "id",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/MilestoneUpdateRewrite`."
+      "description": "A rewrite can change `input.description`."
     },
     {
       "type": "object",
@@ -1161,7 +1161,7 @@
         "workspace",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/InitiativeUpdateCreateRewrite`."
+      "description": "A rewrite can change `input.body`."
     },
     {
       "type": "object",
@@ -1197,7 +1197,7 @@
         "id",
         "input"
       ],
-      "description": "Rewrite: `#/$defs/InitiativeUpdateUpdateRewrite`."
+      "description": "A rewrite can change `input.body`."
     },
     {
       "type": "object",
@@ -2381,216 +2381,6 @@
         "name"
       ],
       "description": "The team the command proposes to create."
-    },
-    "IssueCreateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "description": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty a description.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "description"
-      ],
-      "description": "What a rewrite of a new issue prints to replace the description the command sends: the new Markdown description. It can only replace a description the command sets, never add one, since Linear fills an omitted description from a template. Print nothing to leave the issue unchanged."
-    },
-    "IssueUpdateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "description": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "description"
-      ],
-      "description": "What a rewrite of an issue update prints to replace the Markdown `description` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "CommentRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty a comment.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "body"
-      ],
-      "description": "What a rewrite of a comment prints to replace its body: the new Markdown body, without attachment links. Print nothing to leave the comment unchanged."
-    },
-    "CommentUpdateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "body"
-      ],
-      "description": "What a rewrite of a comment edit prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "DocumentCreateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "content": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "content"
-      ],
-      "description": "What a rewrite of a new document prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "DocumentUpdateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "content": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "content"
-      ],
-      "description": "What a rewrite of a document update prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "ProjectCreateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "content": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "content"
-      ],
-      "description": "What a rewrite of a new project prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "ProjectUpdateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "content": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "content"
-      ],
-      "description": "What a rewrite of a project update prints to replace the Markdown `content` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "ProjectUpdateCreateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "body"
-      ],
-      "description": "What a rewrite of a new project status update prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "ProjectUpdateUpdateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "body"
-      ],
-      "description": "What a rewrite of a project status update edit prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "MilestoneCreateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "description": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "description"
-      ],
-      "description": "What a rewrite of a new milestone prints to replace the Markdown `description` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "MilestoneUpdateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "description": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "description"
-      ],
-      "description": "What a rewrite of a milestone update prints to replace the Markdown `description` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "InitiativeUpdateCreateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "body"
-      ],
-      "description": "What a rewrite of a new initiative status update prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
-    },
-    "InitiativeUpdateUpdateRewrite": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "type": "string",
-          "description": "Blank text is refused: a rewrite cannot empty it.",
-          "pattern": "[^\\s\\u0085]"
-        }
-      },
-      "required": [
-        "body"
-      ],
-      "description": "What a rewrite of an initiative status update edit prints to replace the Markdown `body` the command sends. It can only replace text the command sends, never add or clear it. Print nothing to leave the write unchanged."
     }
   }
 }
