@@ -83,17 +83,26 @@ cargo install --locked --git https://github.com/schpet/linear-cli linear
 
 ### nix
 
-run it without installing, with [flakes](https://nix.dev/concepts/flakes) enabled:
+run the latest stable release without installing, with [flakes](https://nix.dev/concepts/flakes) enabled:
 
 ```bash
-nix run github:schpet/linear-cli -- --version
+nix run github:schpet/linear-cli/stable -- --version
 ```
 
-or install it into your profile:
+or install it into your profile, then upgrade it to each new release by the name `nix profile list` shows for it:
 
 ```bash
-nix profile install github:schpet/linear-cli
+nix profile install github:schpet/linear-cli/stable
+nix profile upgrade <name>
 ```
+
+or use it as a flake input, which `nix flake update linear-cli` moves to the newest release:
+
+```nix
+inputs.linear-cli.url = "github:schpet/linear-cli/stable";
+```
+
+the `stable` branch follows stable releases, `alpha` follows every release including alphas, and `github:schpet/linear-cli` with no branch builds the latest development commit. a tag such as `github:schpet/linear-cli/v4.1.0` pins one release.
 
 the flake builds from source on linux and apple silicon macOS. as a flake input it provides `packages.<system>.linear` and `overlays.default`, which adds `pkgs.linear`.
 

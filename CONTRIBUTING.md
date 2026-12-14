@@ -64,3 +64,36 @@ Watch the tag's Release workflow and confirm all binary archives and license
 notices are attached. Alpha releases must be marked prerelease and must not
 replace the latest stable release. The workflow skips npm and Homebrew publishing
 for prereleases; stable releases continue to publish those installers.
+
+Once a release's workflow succeeds, the Release channels workflow
+(`.github/workflows/release-channels.yml`) fast-forwards the `stable` branch to
+a stable release and the `alpha` branch to any release, which is what Nix users
+following `github:schpet/linear-cli/stable` or `/alpha` get on their next
+update. If the release fails, the branches stay put; rerunning it once fixed
+moves them. A release that isn't on a branch's history fails that workflow
+instead, and the branch has to be moved by hand.
+
+The branches must exist before the first run, at the newest stable release and
+the newest release:
+
+```sh
+gh api repos/schpet/linear-cli/git/refs -f ref=refs/heads/stable -f sha="$(gh api repos/schpet/linear-cli/commits/v4.1.0 --jq .sha)"
+gh api repos/schpet/linear-cli/git/refs -f ref=refs/heads/alpha -f sha="$(gh api repos/schpet/linear-cli/commits/v4.2.0-alpha.3 --jq .sha)"
+```
+
+Then add the `channels` ruleset, which keeps them from being deleted or moved
+by anything but a fast-forward, and check that it is active:
+
+```sh
+gh api -X POST repos/schpet/linear-cli/rulesets --input - <<'JSON'
+{"name": "channels", "target": "branch", "enforcement": "active",
+ "conditions": {"ref_name": {"include": ["refs/heads/stable", "refs/heads/alpha"], "exclude": []}},
+ "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}]}
+JSON
+gh api repos/schpet/linear-cli/rulesets --jq '.[] | select(.name == "channels") | .enforcement'
+```
+
+To move a branch by hand to a release that isn't on its history, which the
+ruleset refuses, set the ruleset's enforcement to `disabled` in the repository
+settings, move the branch to the release tag's commit, and set it back to
+`active`.

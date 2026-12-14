@@ -9,6 +9,7 @@ workflows:
         - 'actions/checkout@v6'
         - 'cachix/install-nix-action@v31'
         - 'swatinem/rust-cache@v2'
+    '.github/workflows/release-channels.yml': []
     '.github/workflows/release.yml':
         - 'actions/checkout@v6'
         - 'actions/download-artifact@v7'
