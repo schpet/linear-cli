@@ -439,6 +439,32 @@ fn update_content_refuses_when_inline_comments_would_detach() {
     );
 }
 
+/// Content a hook adds to another update can detach comments too.
+#[test]
+fn update_checks_for_inline_comments_when_a_hook_adds_content() {
+    let api = MockLinear::start();
+    let active = json!({
+        "id": "active", "quotedText": "anchored text", "resolvedAt": null, "archivedAt": null
+    });
+    found(&api).on("DocumentInlineCommentGuard", guard(json!([active])));
+    Cli::for_api(&api)
+        .file(
+            "home/.config/linear/linear.toml",
+            "[hooks.body]\non = [\"document.update\"]\nrewrite = \"~/body/run\"\n",
+        )
+        .script(
+            "home/body/run",
+            r#"echo '{"input":{"content":"new body"}}'"#,
+        )
+        .run(&["document", "update", SLUG, "--title", "Renamed"])
+        .failure()
+        .stderr_has("--force");
+    assert_eq!(
+        api.operations(),
+        ["GetDocumentForDelete", "DocumentInlineCommentGuard"]
+    );
+}
+
 #[test]
 fn update_content_with_force_skips_the_check() {
     let api = MockLinear::start();

@@ -1,6 +1,6 @@
 # Pre-write hooks
 
-A pre-write hook is a program you write that `linear` runs before it sends a write to Linear: it can refuse the write, or print it back with its Markdown changed, such as a comment's body or a document's content.
+A pre-write hook is a program you write that `linear` runs before it sends a write to Linear: it can refuse the write, or change it, such as adding a label to a new issue or a footer to a comment.
 
 ## Why use them
 
@@ -16,6 +16,7 @@ Hooks are guardrails on your machine, not enforcement: the web app, other client
 ## What you can do with them
 
 - Require a priority, an estimate and a type label on new issues in one team ([quick start](#quick-start)).
+- Fill in what a command leaves out, such as a default priority or a label ([example](#results)).
 - Credit AI-written comments, issues, documents and status updates with a footer naming the agent and its session ([example](#example-credit-ai-written-text)).
 - Mask secrets such as API tokens in a comment before it is posted, or refuse the comment.
 - Keep agents out of a team, or stop them deleting anything: refuse those writes when an agent's session variable, such as `CLAUDE_CODE_SESSION_ID`, is set.
@@ -126,7 +127,7 @@ rewrite = "~/.config/linear/hooks/credit/run"
 
 - The table name is the hook's ID: ASCII letters, digits, `-` and `_`. It appears in messages, trust records and `--skip-hook`. The same ID can't be used in both files.
 - `on` lists one or more [operations](#operations), without repeats.
-- Exactly one of `check` or `rewrite` names the program. A rewrite can only be on operations that [send Markdown](#operations); every operation can be checked.
+- Exactly one of `check` or `rewrite` names the program. Every operation can be checked; a rewrite can be on those that [create or update](#operations) something.
 - A path starting with `~/` is relative to your home directory; any other relative path is relative to the directory of the config file that declares it. The program must be in a directory of its own, not the config file's directory, because everything in that directory is part of its [trust](#trust) digest.
 - The program runs directly, with no shell and no `PATH` lookup, so it needs to be executable and start with a `#!` line.
 - `--config-file` and `--config` overlays cannot define hooks.
@@ -147,37 +148,38 @@ A broken hook stops only the writes it would have run on:
 
 Every write `linear` sends to your workspace's data is one operation, and runs the hooks on it. Only `linear api` sends its own requests, without hooks. `config`, `skill` and `template` change only local files, and `auth` manages your login, including revoking an OAuth login at Linear on `auth logout`; none of them runs hooks.
 
-An operation is named `<thing>.<change>`, after the command's noun for what changes. A command that sends several writes proposes each one, and a hook only receives those in its `on`. Where a write sends Markdown, a rewrite can change that one field; every other operation can only be checked.
+An operation is named `<thing>.<change>`, after the command's noun for what changes. A command that sends several writes proposes each one, and a hook only receives those in its `on`.
 
-| operation | commands | a rewrite can change |
-| --- | --- | --- |
-| `issue.create` | `issue create`, including `-i` and `--start` | `description` |
-| `issue.update` | `issue update`; `issue start`, `issue complete`, `issue cancel`, `issue git start` and `issue jj start` when they change the issue's state; `team delete --move-issues`, once per issue moved | `description` |
-| `issue.archive`, `issue.unarchive`, `issue.delete` | `issue archive`, `issue unarchive`, `issue delete`, once per issue | |
-| `comment.create` | `issue comment add`, `project comment add`, `initiative comment add` and `document comment add`, including `--reply-to`; `issue attach --comment` | `body` |
-| `comment.update` | `issue comment update` | `body` |
-| `comment.delete`, `comment.resolve`, `comment.unresolve` | `issue comment delete`, `issue comment resolve`, `issue comment unresolve` | |
-| `issue-relation.create`, `issue-relation.delete` | `issue relation add`, `issue relation delete` | |
-| `attachment.create` | `issue attach` | |
-| `attachment.link` | `issue link` | |
-| `file.upload` | every file uploaded: `issue attach`, `issue comment add --attach` | |
-| `document.create`, `document.update` | `document create`, `document update` | `content` |
-| `document.delete` | `document delete`, once per document | |
-| `project.create`, `project.update` | `project create`, `project update` | `content` |
-| `project.delete` | `project delete` | |
-| `project-update.create`, `project-update.update` | `project-update create`, `project-update update` | `body` |
-| `milestone.create`, `milestone.update` | `milestone create`, `milestone update` | `description` |
-| `milestone.delete` | `milestone delete` | |
-| `initiative.create`, `initiative.update`, `initiative.archive`, `initiative.unarchive`, `initiative.delete` | the `initiative` commands of the same names, once per initiative | |
-| `initiative-project.create`, `initiative-project.delete` | `initiative add-project`, `initiative remove-project`; `project create --initiative` and `project update`, once per link added or removed | |
-| `initiative-update.create`, `initiative-update.update` | `initiative-update create`, `initiative-update update` | `body` |
-| `label.create`, `label.delete` | `label create`, `label delete` | |
-| `team.create`, `team.delete` | `team create`, `team delete` | |
+Every operation can be checked. A rewrite can change any field of `input` on a `.create` or `.update` operation, except `issue-relation.create`, `attachment.create` and `initiative-project.create`, which can only be checked.
 
-- The field a rewrite can change is the one Linear documents as Markdown. A project's, initiative's, label's or team's `description` is a plain summary, not Markdown, so it can't be rewritten; check it instead.
+| operation | commands |
+| --- | --- |
+| `issue.create` | `issue create`, including `-i` and `--start` |
+| `issue.update` | `issue update`; `issue start`, `issue complete`, `issue cancel`, `issue git start` and `issue jj start` when they change the issue's state; `team delete --move-issues`, once per issue moved |
+| `issue.archive`, `issue.unarchive`, `issue.delete` | `issue archive`, `issue unarchive`, `issue delete`, once per issue |
+| `comment.create` | `issue comment add`, `project comment add`, `initiative comment add` and `document comment add`, including `--reply-to`; `issue attach --comment` |
+| `comment.update` | `issue comment update` |
+| `comment.delete`, `comment.resolve`, `comment.unresolve` | `issue comment delete`, `issue comment resolve`, `issue comment unresolve` |
+| `issue-relation.create`, `issue-relation.delete` | `issue relation add`, `issue relation delete` |
+| `attachment.create` | `issue attach` |
+| `attachment.link` | `issue link` |
+| `file.upload` | every file uploaded: `issue attach`, `issue comment add --attach` |
+| `document.create`, `document.update` | `document create`, `document update` |
+| `document.delete` | `document delete`, once per document |
+| `project.create`, `project.update` | `project create`, `project update` |
+| `project.delete` | `project delete` |
+| `project-update.create`, `project-update.update` | `project-update create`, `project-update update` |
+| `milestone.create`, `milestone.update` | `milestone create`, `milestone update` |
+| `milestone.delete` | `milestone delete` |
+| `initiative.create`, `initiative.update`, `initiative.archive`, `initiative.unarchive`, `initiative.delete` | the `initiative` commands of the same names, once per initiative |
+| `initiative-project.create`, `initiative-project.delete` | `initiative add-project`, `initiative remove-project`; `project create --initiative` and `project update`, once per link added or removed |
+| `initiative-update.create`, `initiative-update.update` | `initiative-update create`, `initiative-update update` |
+| `label.create`, `label.delete` | `label create`, `label delete` |
+| `team.create`, `team.delete` | `team create`, `team delete` |
+
 - A command proposes only the writes it will send. When it leaves something as it is, for example `issue start` on an issue that is already started, `initiative archive` on an archived initiative, or `project update` with the initiatives a project already has, there is no write, so no hook runs and none needs to be trusted; with `--dry-run` the command prints nothing on stdout and says so on stderr when it proposes nothing.
 - `issue git start` and `issue jj start` run the hooks before they create or check out the branch or change, so a refusal leaves your repository as it was.
-- `issue attach --comment` adds the comment with the attachment, in one write to Linear, so it is proposed twice: as the `comment.create` every comment is, which a comment rewrite can change, then as the `attachment.create` that carries it, as `commentBody`. The comment is sent once.
+- `issue attach --comment` adds the comment with the attachment, in one write to Linear, so it is proposed twice: as the `comment.create` every comment is, then as the `attachment.create` that carries its text as `commentBody`. Only its `body` can be rewritten, since that is all the attachment sends. The comment is sent once.
 
 ## Protocol
 
@@ -222,7 +224,7 @@ The program's exit status decides the outcome:
 
 | exit status | outcome |
 | --- | --- |
-| `0` | accept. A check must print nothing. A rewrite prints the write back with its text changed, or nothing to leave it as it is. Stderr is discarded. |
+| `0` | accept. A check must print nothing. A rewrite prints the write back with its `input` changed, or nothing to leave it as it is. Stderr is discarded. |
 | `2` | refuse. Stderr is shown, and the command exits with status 6. |
 | anything else, a signal, or a timeout | failure. The command exits with status 1. |
 
@@ -230,28 +232,29 @@ A hook may write at most 1 MiB to stdout and 1 MiB to stderr. Past either limit 
 
 0 and 2 are the only outcomes, and that won't change: every other exit status is a failure, now and in later versions. New kinds of results, if any, will come as JSON on stdout.
 
-A rewrite prints back the object it read, with the text changed. The field it can change is in the [operations table](#operations). In shell, for a comment:
+A rewrite prints back the object it read, with `input` changed. In shell, to give new issues a default priority:
 
 ```sh
-jq '.input.body += "\n\n_Written by a bot._"'
+jq '.input.priority //= 3'
 ```
 
-Or in JavaScript:
+Or in JavaScript, to add a label to them:
 
 ```js
-const rewrite = ({ input, ...rest }) => ({ ...rest, input: { ...input, body: credit(input.body) } });
+const rewrite = ({ input, ...rest }) => ({ ...rest, input: { ...input, labelIds: [...input.labelIds, TRIAGE] } });
 ```
 
-- Only the text can change, not what a comment is on, nor an issue's title, team or labels. Changing anything else, or adding a key, is a failure that names it.
+- Any field the [schema](#schema-and-compatibility) lists for the operation can be changed or added, whether or not the command sent it. An unknown field or a value of the wrong type is a failure that names it.
+- `null` removes a value: in a create the field is left to Linear, and in an update it clears the field, or is a failure that says the update can't clear it. Don't print `null` for a field you only mean to leave alone.
 - A key left out stays as it was, so a hook that drops keys it doesn't know loses nothing. `input` itself is required.
-- A rewrite can't add text the write doesn't send. `issue update --priority 1` and a status update edit that changes only its health send none, and a new issue without a description gets one from the team's template. Print those back unchanged.
-- New text can't be blank. It is normalized the way `--body-file` input is: leading byte order marks are removed, and trailing whitespace is trimmed.
+- Everything outside `input`, such as `op` and `id`, has to stay the same.
+- `linear` checks field names and types; Linear rejects values it doesn't accept, such as an unknown ID. A new issue's `description` replaces the one from the team's template.
 
 The program runs in the current directory with your environment as `linear` received it. Values from a `.env` file and stored credentials are not passed on. It has 30 seconds to finish before it is killed, and a background process still holding its stdout open is a failure. Use `$(dirname "$0")` to find files next to it.
 
 ### Schema and compatibility
 
-`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. It describes the write a hook reads, which is also what a rewrite prints back, with one branch per operation whose description names the field a rewrite can change. Save it beside the hook:
+`linear hook schema` prints a JSON Schema (draft 2020-12) for the protocol. It needs no login, config or network. It describes the write a hook reads, which is also what a rewrite prints back, with one branch per operation. Save it beside the hook:
 
 ```sh
 linear hook schema > hook.schema.json
@@ -335,7 +338,7 @@ on = ["comment.create", "issue.create", "document.create", "project-update.creat
 rewrite = "~/.config/linear/hooks/credit/run"
 ```
 
-Because it runs on every command that writes one of them, it works the same for every agent. A new issue without a description keeps the team's template, uncredited. It credits new text only: an edit keeps the footer the text already has.
+Because it runs on every command that writes one of them, it works the same for every agent. It leaves a new issue without a description alone, so the issue gets the team's template. It credits new text only: an edit keeps the footer the text already has.
 
 ```js
 #!/usr/bin/env -S deno run --quiet --allow-env

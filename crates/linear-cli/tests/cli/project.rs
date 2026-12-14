@@ -570,6 +570,47 @@ fn create_adds_the_project_to_an_initiative() {
     );
 }
 
+/// The link follows the ID a hook gives the project, and needs one.
+#[test]
+fn create_links_the_project_under_the_id_its_hooks_left() {
+    let initiative = "00000000-0000-4000-9000-000000002509";
+    let chosen = "00000000-0000-4000-9000-00000000beef";
+    let args = [
+        "project",
+        "create",
+        "-n",
+        "X",
+        "-t",
+        "SRC",
+        "--initiative",
+        initiative,
+    ];
+    let hooked = |api: &MockLinear, id: &str| {
+        Cli::for_api(api)
+            .file(
+                "home/.config/linear/linear.toml",
+                "[hooks.id]\non = [\"project.create\"]\nrewrite = \"~/id/run\"\n",
+            )
+            .script(
+                "home/id/run",
+                &format!("echo '{{\"input\":{{\"id\":{id}}}}}'"),
+            )
+    };
+    let api = MockLinear::start();
+    api.on("ResolveTeam", team("SRC", TEAM_ID));
+    let envelopes = hooks::dry_run(&api, &hooked(&api, &format!("\"{chosen}\"")), &args);
+    assert_eq!(envelopes[0]["input"]["id"], chosen);
+    assert_eq!(envelopes[1]["input"]["projectId"], chosen);
+
+    let api = MockLinear::start();
+    api.on("ResolveTeam", team("SRC", TEAM_ID));
+    hooked(&api, "null")
+        .run(&args)
+        .failure()
+        .stderr_has("A hook removed the new project's `id`");
+    assert!(!api.operations().contains(&"CreateProject".to_owned()));
+}
+
 #[test]
 fn create_without_an_initiative_lets_linear_choose_the_id() {
     let api = MockLinear::start();

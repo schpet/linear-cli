@@ -119,7 +119,7 @@ fn git_start_creates_the_issue_branch_and_marks_it_started() {
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": true } }),
+            json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": "In Progress" } } } }),
         );
     let cli = git(Cli::for_api(&api));
     let run = cli.run(&["issue", "git", "start", "ENG-7"]);
@@ -166,7 +166,7 @@ fn git_start_accepts_a_custom_branch_and_base_ref() {
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": true } }),
+            json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": "In Progress" } } } }),
         );
     let cli = git(Cli::for_api(&api).env("LINEAR_TEAM_ID", "ENG"));
     let run = cli.run(&[
@@ -228,7 +228,7 @@ fn jj_start_fails_when_linear_does_not_update_the_state() {
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": false } }),
+            json!({ "issueUpdate": { "success": false, "issue": null } }),
         );
     let cli = jj(Cli::for_api(&api));
     cli.run(&["issue", "jj", "start", "ENG-7"])
@@ -244,7 +244,7 @@ fn git_start_uses_the_workflow_states_of_the_issue_team() {
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": true } }),
+            json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": "In Progress" } } } }),
         );
     let cli = git(Cli::for_api(&api).env("LINEAR_TEAM_ID", "OPS"));
     cli.run(&["issue", "git", "start", "ENG-7"]).success();
@@ -261,7 +261,7 @@ fn jj_start_makes_a_new_described_change() {
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": true } }),
+            json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": "In Progress" } } } }),
         );
     let cli = jj(Cli::for_api(&api));
     cli.run(&["issue", "jj", "start", "ENG-7"]).success();
@@ -929,7 +929,7 @@ fn git_start_creates_a_local_branch_when_only_another_revision_has_its_name() {
             .on("GetWorkflowStates", states())
             .on(
                 "UpdateIssueState",
-                json!({"issueUpdate": {"success": true}}),
+                json!({"issueUpdate": {"success": true, "issue": { "state": { "name": "In Progress" } } }}),
             );
         let cli = Cli::for_api(&api).stub_bin(
             "git",
@@ -1937,7 +1937,7 @@ fn started(api: &MockLinear) {
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": true } }),
+            json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": "In Progress" } } } }),
         );
 }
 
@@ -2140,7 +2140,7 @@ fn jj_start_shows_a_hostile_title_escaped_and_writes_it_as_it_is() {
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": true } }),
+            json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": "In Progress" } } } }),
         );
     let cli = jj(Cli::for_api(&api));
     let run = cli.run(&["issue", "jj", "start", "ENG-7"]);
@@ -2364,7 +2364,7 @@ fn describe_and_jj_start_share_the_configured_commit_text_and_real_issue_descrip
         .on("GetWorkflowStates", states())
         .on(
             "UpdateIssueState",
-            json!({"issueUpdate": {"success": true}}),
+            json!({"issueUpdate": {"success": true, "issue": { "state": { "name": "In Progress" } } }}),
         );
     let cli = jj(Cli::for_api(&api)).file("cwd/linear.toml", r#"[templates]
 commit_description = "{{ issue.identifier }}: {{ issue.title }}\n\n{{ issue.description }}\n{{ linkage }} {{ issue.url }}\n"
@@ -2685,7 +2685,7 @@ fn archived_issues_can_start_work_and_deletion_races_keep_repository_recovery() 
             } else {
                 api.on(
                     "UpdateIssueState",
-                    json!({ "issueUpdate": { "success": true } }),
+                    json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": "In Progress" } } } }),
                 );
             }
             let cli = git(jj(Cli::for_api(&api)));

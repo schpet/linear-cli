@@ -62,6 +62,7 @@ fn add(ctx: &Ctx, args: &ProjectCommentAdd) -> Result<()> {
         "project",
         original,
         args.reply_to.as_deref(),
+        write.moved,
         &comment,
     ))
 }

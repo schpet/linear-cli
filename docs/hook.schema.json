@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "linear hook input",
-  "description": "The write a command proposes, which a pre-write hook reads on stdin: one per mutation the command sends. A rewrite prints the same object back with its text changed, or nothing to leave the write unchanged. Each operation's description names the field a rewrite can change, or says it can only be checked.",
+  "description": "The write a command proposes, which a pre-write hook reads on stdin: one per mutation the command sends. A rewrite prints the same object back with its `input` changed, or nothing to leave the write unchanged. Each operation's description says whether it can be rewritten or only checked.",
   "type": "object",
   "oneOf": [
     {
@@ -33,7 +33,7 @@
         "workspace",
         "input"
       ],
-      "description": "A rewrite can change `input.description`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -69,7 +69,7 @@
         "id",
         "input"
       ],
-      "description": "A rewrite can change `input.description`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -208,7 +208,7 @@
         "workspace",
         "input"
       ],
-      "description": "A rewrite can change `input.body`. Also the comment `issue attach --comment` adds with its attachment."
+      "description": "Can be rewritten. Also the comment `issue attach --comment` adds with its attachment."
     },
     {
       "type": "object",
@@ -244,7 +244,7 @@
         "id",
         "input"
       ],
-      "description": "A rewrite can change `input.body`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -543,7 +543,7 @@
         "workspace",
         "input"
       ],
-      "description": "A rewrite can change `input.content`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -579,7 +579,7 @@
         "id",
         "input"
       ],
-      "description": "A rewrite can change `input.content`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -646,7 +646,7 @@
         "workspace",
         "input"
       ],
-      "description": "A rewrite can change `input.content`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -682,7 +682,7 @@
         "id",
         "input"
       ],
-      "description": "A rewrite can change `input.content`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -749,7 +749,7 @@
         "workspace",
         "input"
       ],
-      "description": "A rewrite can change `input.body`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -785,7 +785,7 @@
         "id",
         "input"
       ],
-      "description": "A rewrite can change `input.body`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -816,7 +816,7 @@
         "workspace",
         "input"
       ],
-      "description": "A rewrite can change `input.description`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -852,7 +852,7 @@
         "id",
         "input"
       ],
-      "description": "A rewrite can change `input.description`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -919,7 +919,7 @@
         "workspace",
         "input"
       ],
-      "description": "Check only."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -955,7 +955,7 @@
         "id",
         "input"
       ],
-      "description": "Check only."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -1161,7 +1161,7 @@
         "workspace",
         "input"
       ],
-      "description": "A rewrite can change `input.body`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -1197,7 +1197,7 @@
         "id",
         "input"
       ],
-      "description": "A rewrite can change `input.body`."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -1228,7 +1228,7 @@
         "workspace",
         "input"
       ],
-      "description": "Check only."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -1295,7 +1295,7 @@
         "workspace",
         "input"
       ],
-      "description": "Check only."
+      "description": "Can be rewritten."
     },
     {
       "type": "object",
@@ -1567,6 +1567,7 @@
     },
     "CommentCreateInput": {
       "type": "object",
+      "description": "The comment the command proposes: its Markdown body, without the links of files attached to it, and the one thing it is on. `issueId` is an identifier like ENG-123; a project, initiative or document target, `parentId` (the top-level comment a reply answers) and `id` are UUIDs.",
       "properties": {
         "body": {
           "type": "string"
@@ -1610,11 +1611,11 @@
       },
       "required": [
         "body"
-      ],
-      "description": "The comment the command proposes: its Markdown body, without the links of files attached to it, and the one thing it is on. `issueId` is an identifier like ENG-123; a project, initiative or document target, `parentId` (the top-level comment a reply answers) and `id` are UUIDs."
+      ]
     },
     "CommentUpdateInput": {
       "type": "object",
+      "description": "The comment's new Markdown body.",
       "properties": {
         "body": {
           "type": "string"
@@ -1622,8 +1623,7 @@
       },
       "required": [
         "body"
-      ],
-      "description": "The comment's new Markdown body."
+      ]
     },
     "ResolveInput": {
       "type": "object",
@@ -1750,6 +1750,7 @@
     },
     "DocumentCreateInput": {
       "type": "object",
+      "description": "The document the command proposes to create: its title, Markdown `content` when the command sends one, and the one thing it is attached to. References are Linear UUIDs.",
       "properties": {
         "title": {
           "type": "string"
@@ -1805,11 +1806,11 @@
       },
       "required": [
         "title"
-      ],
-      "description": "The document the command proposes to create: its title, Markdown `content` when the command sends one, and the one thing it is attached to. References are Linear UUIDs."
+      ]
     },
     "DocumentUpdateInput": {
       "type": "object",
+      "description": "The document fields the command changes; an omitted field is left as it is. References are Linear UUIDs.",
       "properties": {
         "title": {
           "type": [
@@ -1865,11 +1866,11 @@
             "null"
           ]
         }
-      },
-      "description": "The document fields the command changes; an omitted field is left as it is. References are Linear UUIDs."
+      }
     },
     "ProjectCreateInput": {
       "type": "object",
+      "description": "The project the command proposes to create. `description` is a short plain-text summary and `content` the Markdown overview; an omitted field takes Linear's default. `id`, when present, is the UUID the command chose for the new project. References are Linear UUIDs.",
       "properties": {
         "id": {
           "type": [
@@ -1971,11 +1972,11 @@
       "required": [
         "name",
         "teamIds"
-      ],
-      "description": "The project the command proposes to create. `description` is a short plain-text summary and `content` the Markdown overview; an omitted field takes Linear's default. `id`, when present, is the UUID the command chose for the new project. References are Linear UUIDs."
+      ]
     },
     "ProjectUpdateInput": {
       "type": "object",
+      "description": "The project fields the command changes: a field set to null is cleared, an omitted one is left as it is. References are Linear UUIDs.",
       "properties": {
         "name": {
           "type": [
@@ -2045,11 +2046,11 @@
             "type": "string"
           }
         }
-      },
-      "description": "The project fields the command changes: a field set to null is cleared, an omitted one is left as it is. References are Linear UUIDs."
+      }
     },
     "ProjectInput": {
       "type": "object",
+      "description": "The project status update the command proposes to post: the project's UUID, the Markdown `body` and `health` when the command sends them.",
       "properties": {
         "projectId": {
           "type": "string"
@@ -2070,11 +2071,11 @@
       },
       "required": [
         "projectId"
-      ],
-      "description": "The project status update the command proposes to post: the project's UUID, the Markdown `body` and `health` when the command sends them."
+      ]
     },
     "ProjectEditInput": {
       "type": "object",
+      "description": "The status update fields the command changes; an omitted field is left as it is.",
       "properties": {
         "body": {
           "type": [
@@ -2089,11 +2090,11 @@
           ],
           "description": "One of `onTrack`, `atRisk`, `offTrack`, or a value Linear adds later"
         }
-      },
-      "description": "The status update fields the command changes; an omitted field is left as it is."
+      }
     },
     "ProjectMilestoneCreateInput": {
       "type": "object",
+      "description": "The milestone the command proposes to create, with its Markdown `description` when the command sends one. `projectId` is a Linear UUID.",
       "properties": {
         "projectId": {
           "type": "string"
@@ -2118,11 +2119,11 @@
       "required": [
         "projectId",
         "name"
-      ],
-      "description": "The milestone the command proposes to create, with its Markdown `description` when the command sends one. `projectId` is a Linear UUID."
+      ]
     },
     "ProjectMilestoneUpdateInput": {
       "type": "object",
+      "description": "The milestone fields the command changes; an omitted field is left as it is.",
       "properties": {
         "name": {
           "type": [
@@ -2155,11 +2156,11 @@
             "null"
           ]
         }
-      },
-      "description": "The milestone fields the command changes; an omitted field is left as it is."
+      }
     },
     "InitiativeCreateInput": {
       "type": "object",
+      "description": "The initiative the command proposes to create; `description` is a short plain-text summary. References are Linear UUIDs.",
       "properties": {
         "name": {
           "type": "string"
@@ -2205,11 +2206,11 @@
       },
       "required": [
         "name"
-      ],
-      "description": "The initiative the command proposes to create; `description` is a short plain-text summary. References are Linear UUIDs."
+      ]
     },
     "InitiativeUpdateInput": {
       "type": "object",
+      "description": "The initiative fields the command changes; an omitted field is left as it is. References are Linear UUIDs.",
       "properties": {
         "name": {
           "type": [
@@ -2255,8 +2256,7 @@
             "null"
           ]
         }
-      },
-      "description": "The initiative fields the command changes; an omitted field is left as it is. References are Linear UUIDs."
+      }
     },
     "InitiativeToProjectCreateInput": {
       "type": "object",
@@ -2282,6 +2282,7 @@
     },
     "InitiativeInput": {
       "type": "object",
+      "description": "The initiative status update the command proposes to post: the initiative's UUID, the Markdown `body` and `health` when the command sends them.",
       "properties": {
         "initiativeId": {
           "type": "string"
@@ -2302,11 +2303,11 @@
       },
       "required": [
         "initiativeId"
-      ],
-      "description": "The initiative status update the command proposes to post: the initiative's UUID, the Markdown `body` and `health` when the command sends them."
+      ]
     },
     "InitiativeEditInput": {
       "type": "object",
+      "description": "The status update fields the command changes; an omitted field is left as it is.",
       "properties": {
         "body": {
           "type": [
@@ -2321,11 +2322,11 @@
           ],
           "description": "One of `onTrack`, `atRisk`, `offTrack`, or a value Linear adds later"
         }
-      },
-      "description": "The status update fields the command changes; an omitted field is left as it is."
+      }
     },
     "IssueLabelCreateInput": {
       "type": "object",
+      "description": "The label the command proposes to create; without `teamId` it is a workspace label.",
       "properties": {
         "name": {
           "type": "string"
@@ -2349,11 +2350,11 @@
       "required": [
         "name",
         "color"
-      ],
-      "description": "The label the command proposes to create; without `teamId` it is a workspace label."
+      ]
     },
     "TeamCreateInput": {
       "type": "object",
+      "description": "The team the command proposes to create.",
       "properties": {
         "name": {
           "type": "string"
@@ -2379,8 +2380,7 @@
       },
       "required": [
         "name"
-      ],
-      "description": "The team the command proposes to create."
+      ]
     }
   }
 }

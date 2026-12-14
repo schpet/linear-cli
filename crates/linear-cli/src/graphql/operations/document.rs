@@ -41,7 +41,10 @@ pub struct DeletePayload {
     pub success: bool,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq, Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "DocumentCreateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -75,7 +78,17 @@ pub struct DocumentCreateInput {
     pub release_id: Option<String>,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject,
+    schemars::JsonSchema,
+    serde::Deserialize,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "DocumentUpdateInput")]
 #[schemars(
     rename_all = "camelCase",

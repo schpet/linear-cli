@@ -19,7 +19,7 @@ pub use run::{Approval, Batch, Pending, preflight, prepare};
 impl Op {
     /// Whether a rewrite may run on it, as its write type declares.
     pub fn rewritable(self) -> bool {
-        protocol::markdown_field(self).is_some()
+        protocol::rewritable(self)
     }
 
     /// The operation named `name` in a hook's `on`, if this version knows it.

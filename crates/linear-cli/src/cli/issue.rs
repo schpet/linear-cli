@@ -145,7 +145,7 @@ pub enum IssueCommand {
     ///
     /// The command proposes up to three writes, and pre-write hooks check
     /// each before anything is sent: file.upload (the file's name, size and
-    /// type), with --comment a comment.create (whose hooks may rewrite its
+    /// type), with --comment a comment.create (whose hooks may change its
     /// text), then attachment.create, which carries the comment as its hooks
     /// left it. --dry-run prints one envelope per write, in that order, and
     /// uploads nothing.

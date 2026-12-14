@@ -3,14 +3,17 @@
 //!
 //! Every mutation a command sends is bound to its [`Op`] here, by a
 //! [`Covered`] implementation on the mutation itself: what a hook reads of
-//! it, and the text a rewrite of it may change.
+//! it, and how a rewrite changes it.
+use std::cell::RefCell;
+
 use schemars::generate::SchemaSettings;
 use schemars::transform::RecursiveTransform;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde::de::value::MapDeserializer;
 use serde_json::{Map, Value};
 
-use crate::commands::text_input;
 use crate::graphql::operations::comment::{
     AddComment, AddCommentVariables, CommentCreateInput, CommentUpdateInput, DeleteComment,
     DeleteCommentVariables, GetCommentVariables, ResolveComment, ResolveCommentVariables,
@@ -61,47 +64,54 @@ use crate::graphql::operations::upload::{
 const PROTOCOL_VERSION: u8 = 1;
 
 /// A mutation hooks run on, bound to its [`Op`], to what a hook reads of it
-/// and to the text a rewrite may change. Several mutations may share an
+/// and to how a rewrite changes it. Several mutations may share an
 /// operation, such as the issue updates of `issue update`, `issue start` and
-/// `team delete --move-issues`; they then share its variables and text.
+/// `team delete --move-issues`; they then share its variables.
 pub trait Covered: Sized {
     const OP: Op;
     /// What the mutation sends.
     type Variables: Clone;
-    /// The text a rewrite may change, or `None` when the write can only be
-    /// checked.
-    const MARKDOWN: Option<Markdown<Self::Variables>>;
+    /// Replaces the `input` of the variables with one a rewrite printed, or
+    /// `None` when the write can only be checked.
+    const REWRITE: Option<Rewrite<Self::Variables>>;
 
     /// What a hook reads of `variables`, under `workspace`.
     fn write(variables: &Self::Variables, workspace: Option<String>) -> Write;
 }
 
-/// The field of a write that Linear documents as Markdown, the one a rewrite
-/// may change; titles, names, references and the target never are.
-pub struct Markdown<V> {
-    /// Its name in `input`.
-    field: &'static str,
-    set: fn(&mut V, String),
-}
+type Rewrite<V> = fn(&mut V, Map<String, Value>) -> Result<(), String>;
 
-/// The Markdown `$field` of a write's `input`.
-macro_rules! markdown {
-    ($field:ident) => {
-        Some(Markdown {
-            field: stringify!($field),
-            set: |variables, text| variables.input.$field = text.into(),
-        })
-    };
-}
-
-/// Binds `$mutation` to `$op`: its variables, its Markdown field, and the
-/// `id` and `input` a hook reads of them.
+/// Binds `$mutation`, which creates or, with `id`, updates something, to
+/// `$op`. A hook reads the mutation's own input, and a rewrite replaces it.
 macro_rules! covered {
-    ($mutation:ty => $op:ident, $variables:ty, $markdown:expr, |$v:ident, $workspace:ident| $write:expr) => {
+    ($mutation:ty => $op:ident, $variables:ty $(, $id:ident)?) => {
         impl Covered for $mutation {
             const OP: Op = Op::$op;
             type Variables = $variables;
-            const MARKDOWN: Option<Markdown<$variables>> = $markdown;
+            const REWRITE: Option<Rewrite<$variables>> = Some(|variables, input| {
+                variables.input = decode(input)?;
+                Ok(())
+            });
+
+            fn write(variables: &$variables, workspace: Option<String>) -> Write {
+                Write::$op {
+                    workspace,
+                    $( $id: variables.$id.clone(), )?
+                    input: variables.input.clone(),
+                }
+            }
+        }
+    };
+}
+
+/// Binds `$mutation` to `$op`, which can only be checked: it removes or
+/// links things, or describes a file.
+macro_rules! check_only {
+    ($mutation:ty => $op:ident, $variables:ty, |$v:ident, $workspace:ident| $write:expr) => {
+        impl Covered for $mutation {
+            const OP: Op = Op::$op;
+            type Variables = $variables;
+            const REWRITE: Option<Rewrite<$variables>> = None;
 
             fn write($v: &$variables, $workspace: Option<String>) -> Write {
                 $write
@@ -113,7 +123,7 @@ macro_rules! covered {
 /// A write that only names its target, under `id`, has an empty `input`.
 macro_rules! covered_by_id {
     ($mutation:ty => $op:ident, $variables:ty) => {
-        covered!($mutation => $op, $variables, None, |v, workspace| Write::$op {
+        check_only!($mutation => $op, $variables, |v, workspace| Write::$op {
             workspace,
             id: v.id.clone(),
             input: NoInput {},
@@ -121,29 +131,17 @@ macro_rules! covered_by_id {
     };
 }
 
-covered!(CreateIssue => IssueCreate, CreateIssueVariables, markdown!(description), |v, workspace| {
-    Write::IssueCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateIssue => IssueUpdate, UpdateIssueVariables, markdown!(description), |v, workspace| {
-    Write::IssueUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
-covered!(UpdateIssueState => IssueUpdate, UpdateIssueVariables, markdown!(description), |v, workspace| {
-    Write::IssueUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
-covered!(MoveIssueToTeam => IssueUpdate, UpdateIssueVariables, markdown!(description), |v, workspace| {
-    Write::IssueUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
+covered!(CreateIssue => IssueCreate, CreateIssueVariables);
+covered!(UpdateIssue => IssueUpdate, UpdateIssueVariables, id);
+covered!(UpdateIssueState => IssueUpdate, UpdateIssueVariables, id);
+covered!(MoveIssueToTeam => IssueUpdate, UpdateIssueVariables, id);
 covered_by_id!(ArchiveIssue => IssueArchive, IdVariables);
 covered_by_id!(UnarchiveIssue => IssueUnarchive, IdVariables);
 covered_by_id!(DeleteIssue => IssueDelete, IdVariables);
-covered!(AddComment => CommentCreate, AddCommentVariables, markdown!(body), |v, workspace| {
-    Write::CommentCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateComment => CommentUpdate, UpdateCommentVariables, markdown!(body), |v, workspace| {
-    Write::CommentUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
+covered!(AddComment => CommentCreate, AddCommentVariables);
+covered!(UpdateComment => CommentUpdate, UpdateCommentVariables, id);
 covered_by_id!(DeleteComment => CommentDelete, DeleteCommentVariables);
-covered!(ResolveComment => CommentResolve, ResolveCommentVariables, None, |v, workspace| {
+check_only!(ResolveComment => CommentResolve, ResolveCommentVariables, |v, workspace| {
     Write::CommentResolve {
         workspace,
         id: v.id.clone(),
@@ -151,11 +149,11 @@ covered!(ResolveComment => CommentResolve, ResolveCommentVariables, None, |v, wo
     }
 });
 covered_by_id!(UnresolveComment => CommentUnresolve, GetCommentVariables);
-covered!(CreateIssueRelation => IssueRelationCreate, CreateVariables, None, |v, workspace| {
+check_only!(CreateIssueRelation => IssueRelationCreate, CreateVariables, |v, workspace| {
     Write::IssueRelationCreate { workspace, input: v.input.clone() }
 });
 covered_by_id!(DeleteIssueRelation => IssueRelationDelete, DeleteVariables);
-covered!(AttachmentCreate => AttachmentCreate, AttachmentCreateVariables, None, |v, workspace| {
+check_only!(AttachmentCreate => AttachmentCreate, AttachmentCreateVariables, |v, workspace| {
     Write::AttachmentCreate {
         workspace,
         input: AttachmentProposal {
@@ -167,7 +165,7 @@ covered!(AttachmentCreate => AttachmentCreate, AttachmentCreateVariables, None, 
         },
     }
 });
-covered!(AttachmentLinkURL => AttachmentLink, LinkVariables, None, |v, workspace| {
+check_only!(AttachmentLinkURL => AttachmentLink, LinkVariables, |v, workspace| {
     Write::AttachmentLink {
         workspace,
         input: AttachmentLinkInput {
@@ -177,62 +175,34 @@ covered!(AttachmentLinkURL => AttachmentLink, LinkVariables, None, |v, workspace
         },
     }
 });
-covered!(FileUpload => FileUpload, FileUploadVariables, None, |v, workspace| {
+check_only!(FileUpload => FileUpload, FileUploadVariables, |v, workspace| {
     Write::FileUpload { workspace, input: FileUploadInput::from(v) }
 });
-covered!(CreateDocument => DocumentCreate, CreateDocumentVariables, markdown!(content), |v, workspace| {
-    Write::DocumentCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateDocument => DocumentUpdate, UpdateDocumentVariables, markdown!(content), |v, workspace| {
-    Write::DocumentUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
+covered!(CreateDocument => DocumentCreate, CreateDocumentVariables);
+covered!(UpdateDocument => DocumentUpdate, UpdateDocumentVariables, id);
 covered_by_id!(DeleteDocument => DocumentDelete, IdVariables);
-covered!(CreateProject => ProjectCreate, CreateProjectVariables, markdown!(content), |v, workspace| {
-    Write::ProjectCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateProject => ProjectUpdate, UpdateProjectVariables, markdown!(content), |v, workspace| {
-    Write::ProjectUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
+covered!(CreateProject => ProjectCreate, CreateProjectVariables);
+covered!(UpdateProject => ProjectUpdate, UpdateProjectVariables, id);
 covered_by_id!(DeleteProject => ProjectDelete, DeleteProjectVariables);
-covered!(CreateProjectUpdate => ProjectUpdateCreate, ProjectVariables, markdown!(body), |v, workspace| {
-    Write::ProjectUpdateCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateProjectUpdate => ProjectUpdateUpdate, ProjectEditVariables, markdown!(body), |v, workspace| {
-    Write::ProjectUpdateUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
-covered!(CreateProjectMilestone => MilestoneCreate, CreateProjectMilestoneVariables, markdown!(description), |v, workspace| {
-    Write::MilestoneCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateProjectMilestone => MilestoneUpdate, UpdateProjectMilestoneVariables, markdown!(description), |v, workspace| {
-    Write::MilestoneUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
+covered!(CreateProjectUpdate => ProjectUpdateCreate, ProjectVariables);
+covered!(UpdateProjectUpdate => ProjectUpdateUpdate, ProjectEditVariables, id);
+covered!(CreateProjectMilestone => MilestoneCreate, CreateProjectMilestoneVariables);
+covered!(UpdateProjectMilestone => MilestoneUpdate, UpdateProjectMilestoneVariables, id);
 covered_by_id!(DeleteProjectMilestone => MilestoneDelete, DeleteProjectMilestoneVariables);
-covered!(CreateInitiative => InitiativeCreate, CreateInitiativeVariables, None, |v, workspace| {
-    Write::InitiativeCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateInitiative => InitiativeUpdate, UpdateVariables, None, |v, workspace| {
-    Write::InitiativeUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
+covered!(CreateInitiative => InitiativeCreate, CreateInitiativeVariables);
+covered!(UpdateInitiative => InitiativeUpdate, UpdateVariables, id);
 covered_by_id!(ArchiveInitiative => InitiativeArchive, IdVariables);
 covered_by_id!(UnarchiveInitiative => InitiativeUnarchive, UnarchiveVariables);
 covered_by_id!(DeleteInitiative => InitiativeDelete, IdVariables);
-covered!(AddProjectToInitiative => InitiativeProjectCreate, AddVariables, None, |v, workspace| {
+check_only!(AddProjectToInitiative => InitiativeProjectCreate, AddVariables, |v, workspace| {
     Write::InitiativeProjectCreate { workspace, input: v.input.clone() }
 });
 covered_by_id!(RemoveProjectFromInitiative => InitiativeProjectDelete, IdVariables);
-covered!(CreateInitiativeUpdate => InitiativeUpdateCreate, InitiativeVariables, markdown!(body), |v, workspace| {
-    Write::InitiativeUpdateCreate { workspace, input: v.input.clone() }
-});
-covered!(UpdateInitiativeUpdate => InitiativeUpdateUpdate, InitiativeEditVariables, markdown!(body), |v, workspace| {
-    Write::InitiativeUpdateUpdate { workspace, id: v.id.clone(), input: v.input.clone() }
-});
-covered!(CreateIssueLabel => LabelCreate, CreateIssueLabelVariables, None, |v, workspace| {
-    Write::LabelCreate { workspace, input: v.input.clone() }
-});
+covered!(CreateInitiativeUpdate => InitiativeUpdateCreate, InitiativeVariables);
+covered!(UpdateInitiativeUpdate => InitiativeUpdateUpdate, InitiativeEditVariables, id);
+covered!(CreateIssueLabel => LabelCreate, CreateIssueLabelVariables);
 covered_by_id!(DeleteIssueLabel => LabelDelete, IdVariables);
-covered!(CreateTeam => TeamCreate, CreateTeamVariables, None, |v, workspace| {
-    Write::TeamCreate { workspace, input: v.input.clone() }
-});
+covered!(CreateTeam => TeamCreate, CreateTeamVariables);
 covered_by_id!(DeleteTeam => TeamDelete, IdVariables);
 
 /// `{"v":1,"op":…,"workspace":…}`, then `id` when the write acts on
@@ -242,7 +212,7 @@ covered_by_id!(DeleteTeam => TeamDelete, IdVariables);
 #[derive(Serialize, JsonSchema)]
 #[schemars(
     title = "linear hook input",
-    description = "The write a command proposes, which a pre-write hook reads on stdin: one per mutation the command sends. A rewrite prints the same object back with its text changed, or nothing to leave the write unchanged. Each operation's description names the field a rewrite can change, or says it can only be checked."
+    description = "The write a command proposes, which a pre-write hook reads on stdin: one per mutation the command sends. A rewrite prints the same object back with its `input` changed, or nothing to leave the write unchanged. Each operation's description says whether it can be rewritten or only checked."
 )]
 pub struct Envelope {
     #[schemars(schema_with = "protocol_version")]
@@ -324,12 +294,12 @@ macro_rules! writes {
 }
 
 writes! {
-    /// A rewrite can change `input.description`.
+    /// Can be rewritten.
     IssueCreate = "issue.create" {
         /// The issue to create
         input: IssueCreateInput,
     }
-    /// A rewrite can change `input.description`.
+    /// Can be rewritten.
     IssueUpdate = "issue.update" {
         /// The issue being updated, as an identifier like ENG-123
         id: String,
@@ -357,12 +327,12 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
-    /// A rewrite can change `input.body`. Also the comment `issue attach --comment` adds with its attachment.
+    /// Can be rewritten. Also the comment `issue attach --comment` adds with its attachment.
     CommentCreate = "comment.create" {
         /// The comment to add
         input: CommentCreateInput,
     }
-    /// A rewrite can change `input.body`.
+    /// Can be rewritten.
     CommentUpdate = "comment.update" {
         /// The comment's UUID
         id: String,
@@ -417,12 +387,12 @@ writes! {
         /// The file to upload
         input: FileUploadInput,
     }
-    /// A rewrite can change `input.content`.
+    /// Can be rewritten.
     DocumentCreate = "document.create" {
         /// The document to create
         input: DocumentCreateInput,
     }
-    /// A rewrite can change `input.content`.
+    /// Can be rewritten.
     DocumentUpdate = "document.update" {
         /// The document's UUID
         id: String,
@@ -436,12 +406,12 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
-    /// A rewrite can change `input.content`.
+    /// Can be rewritten.
     ProjectCreate = "project.create" {
         /// The project to create
         input: ProjectCreateInput,
     }
-    /// A rewrite can change `input.content`.
+    /// Can be rewritten.
     ProjectUpdate = "project.update" {
         /// The project's UUID
         id: String,
@@ -455,24 +425,24 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
-    /// A rewrite can change `input.body`.
+    /// Can be rewritten.
     ProjectUpdateCreate = "project-update.create" {
         /// The status update to post
         input: ProjectInput,
     }
-    /// A rewrite can change `input.body`.
+    /// Can be rewritten.
     ProjectUpdateUpdate = "project-update.update" {
         /// The status update's UUID
         id: String,
         /// The fields to change
         input: ProjectEditInput,
     }
-    /// A rewrite can change `input.description`.
+    /// Can be rewritten.
     MilestoneCreate = "milestone.create" {
         /// The milestone to create
         input: ProjectMilestoneCreateInput,
     }
-    /// A rewrite can change `input.description`.
+    /// Can be rewritten.
     MilestoneUpdate = "milestone.update" {
         /// The milestone's UUID
         id: String,
@@ -486,12 +456,12 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
-    /// Check only.
+    /// Can be rewritten.
     InitiativeCreate = "initiative.create" {
         /// The initiative to create
         input: InitiativeCreateInput,
     }
-    /// Check only.
+    /// Can be rewritten.
     InitiativeUpdate = "initiative.update" {
         /// The initiative's UUID
         id: String,
@@ -531,19 +501,19 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
-    /// A rewrite can change `input.body`.
+    /// Can be rewritten.
     InitiativeUpdateCreate = "initiative-update.create" {
         /// The status update to post
         input: InitiativeInput,
     }
-    /// A rewrite can change `input.body`.
+    /// Can be rewritten.
     InitiativeUpdateUpdate = "initiative-update.update" {
         /// The status update's UUID
         id: String,
         /// The fields to change
         input: InitiativeEditInput,
     }
-    /// Check only.
+    /// Can be rewritten.
     LabelCreate = "label.create" {
         /// The label to create
         input: IssueLabelCreateInput,
@@ -555,7 +525,7 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
-    /// Check only.
+    /// Can be rewritten.
     TeamCreate = "team.create" {
         /// The team to create
         input: TeamCreateInput,
@@ -639,65 +609,82 @@ impl From<&FileUploadVariables> for FileUploadInput {
     }
 }
 
-/// `variables` with the text a rewrite changed. It prints back the object it
-/// read, `read`: a key it leaves out stays as it was, so a hook that parses
-/// its input and drops keys it doesn't know loses nothing, and changing
-/// anything but the text is an error, never ignored. An error completes
-/// "Hook <id> …".
+/// `variables` with the `input` a rewrite printed. It prints back the object
+/// it read, `read`, with `input` changed: a key it leaves out stays as it
+/// was, so a hook that parses its input and drops keys it doesn't know loses
+/// nothing, and null removes a value. What the write is and what it is on
+/// can't change. An error completes "Hook <id> …".
 pub fn rewrite<M: Covered>(
     variables: &M::Variables,
     read: &Envelope,
     stdout: &[u8],
 ) -> Result<M::Variables, String> {
-    let Markdown { field, set } =
-        M::MARKDOWN.unwrap_or_else(|| unreachable!("a rewrite ran on {}", M::OP));
+    let replace = M::REWRITE.unwrap_or_else(|| unreachable!("a rewrite ran on {}", M::OP));
     let mut printed: Map<String, Value> = serde_json::from_slice(stdout)
         .map_err(|error| format!("did not print one JSON object: {error}"))?;
-    let read = serde_json::to_value(read).expect("the envelope encodes");
-    let input = match printed.shift_remove("input") {
-        Some(Value::Object(input)) => input,
+    let Ok(Value::Object(mut read)) = serde_json::to_value(read) else {
+        unreachable!("the envelope is an object")
+    };
+    let Some(Value::Object(mut input)) = read.shift_remove("input") else {
+        unreachable!("the envelope has an input")
+    };
+    let changes = match printed.shift_remove("input") {
+        Some(Value::Object(changes)) => changes,
         Some(_) => return Err("printed an `input` that is not an object".to_owned()),
         None => {
-            return Err(format!(
-                "printed no `input`; print the object it read, with `input.{field}` changed"
-            ));
+            return Err(
+                "printed no `input`; print the object it read, with `input` changed".to_owned(),
+            );
         }
     };
-    let only = |key: String| format!("changed `{key}`; a rewrite can only change `input.{field}`");
     if let Some((key, _)) = printed
         .iter()
-        .find(|(key, value)| !read.get(key).is_some_and(|sent| same(sent, value)))
+        .find(|(key, value)| !read.get(*key).is_some_and(|sent| same(sent, value)))
     {
-        return Err(only(key.clone()));
+        return Err(format!(
+            "changed `{key}`; a rewrite can only change `input`"
+        ));
+    }
+    let removed: Vec<String> = changes
+        .iter()
+        .filter(|(_, value)| value.is_null())
+        .map(|(key, _)| key.clone())
+        .collect();
+    for (key, value) in changes {
+        if !input.get(&key).is_some_and(|sent| same(sent, &value)) {
+            input.insert(key, value);
+        }
     }
     let mut rewritten = variables.clone();
-    for (key, value) in input {
-        let sent = read.get("input").and_then(|input| input.get(&key));
-        if sent.is_some_and(|sent| same(sent, &value)) {
-            continue;
-        }
-        if key != field {
-            return Err(only(format!("input.{key}")));
-        }
-        // An omitted text is Linear's to fill or keep, and a cleared one is
-        // the caller's choice.
-        if !sent.is_some_and(Value::is_string) {
+    replace(&mut rewritten, input)?;
+    // An update leaves alone what it doesn't send, so a null that isn't sent
+    // would silently not clear the field.
+    if read.contains_key("id") {
+        let Ok(sent) = serde_json::to_value(M::write(&rewritten, None)) else {
+            unreachable!("a write is JSON")
+        };
+        if let Some(key) = removed.iter().find(|key| {
+            sent.get("input")
+                .is_none_or(|input| input.get(key).is_none())
+        }) {
             return Err(format!(
-                "set `input.{field}`, but this {} sends no text there; leave it out",
-                M::OP
+                "printed null for `input.{key}`, which this update can't clear; leave the key out to keep the value"
             ));
         }
-        let Value::String(text) = value else {
-            return Err(format!("printed an `input.{field}` that is not a string"));
-        };
-        // Normalized like `--*-file` text.
-        let text = text_input::normalize(&text);
-        if text.chars().all(|c| c.is_whitespace() || c == '\u{feff}') {
-            return Err(format!("left `input.{field}` blank"));
-        }
-        set(&mut rewritten, text);
     }
     Ok(rewritten)
+}
+
+/// The mutation input a rewrite printed as `input`. An error names the key
+/// that is unknown or holds the wrong kind of value.
+fn decode<T: DeserializeOwned>(input: Map<String, Value>) -> Result<T, String> {
+    let reading = RefCell::new(String::new());
+    let entries = input.into_iter().inspect(|(key, _)| {
+        reading.replace(key.clone());
+    });
+    T::deserialize(MapDeserializer::new(entries)).map_err(|error: serde_json::Error| {
+        format!("printed an invalid `input.{}`: {error}", reading.borrow())
+    })
 }
 
 /// Whether `printed` is the value that was `sent`. Numbers compare by value:
@@ -706,11 +693,11 @@ fn same(sent: &Value, printed: &Value) -> bool {
     sent == printed || (sent.is_number() && sent.as_f64() == printed.as_f64())
 }
 
-/// The field of `input` a rewrite on `op` can change, from the mutation bound
-/// to `op`; `None` when `op` can only be checked. Config validation and the
-/// runner follow these bindings. An operation several mutations send is
-/// looked up through one of them; a test holds the others to the same.
-pub fn markdown_field(op: Op) -> Option<&'static str> {
+/// Whether a rewrite can run on `op`, from the mutation bound to it. Config
+/// validation and the runner follow these bindings. An operation several
+/// mutations send is looked up through one of them; a test holds the others
+/// to the same.
+pub fn rewritable(op: Op) -> bool {
     match op {
         Op::IssueCreate => bound::<CreateIssue>(op),
         Op::IssueUpdate => bound::<UpdateIssue>(op),
@@ -754,9 +741,9 @@ pub fn markdown_field(op: Op) -> Option<&'static str> {
     }
 }
 
-fn bound<M: Covered>(op: Op) -> Option<&'static str> {
+fn bound<M: Covered>(op: Op) -> bool {
     assert_eq!(M::OP, op, "{op} is bound to the write of {}", M::OP);
-    M::MARKDOWN.map(|markdown| markdown.field)
+    M::REWRITE.is_some()
 }
 
 /// The JSON Schema `linear hook schema` prints: it validates what a hook

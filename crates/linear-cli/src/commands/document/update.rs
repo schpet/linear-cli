@@ -8,7 +8,7 @@ use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::document::*;
 use crate::graphql::pagination::{self, Page};
-use crate::hook::{Op, Prepared};
+use crate::hook::{Batch, Op, Prepared};
 
 use super::common::{self, attach, read_source};
 use super::target::{self, TargetOptions};
@@ -121,11 +121,21 @@ fn propose(
     id: String,
     input: DocumentUpdateInput,
 ) -> Result<Option<Prepared<UpdateDocument>>> {
-    if input.content.is_some() && !args.force {
-        ctx.spin(true, refuse_inline_comments(client, &id))?;
+    let guard = || ctx.spin(true, refuse_inline_comments(client, &id));
+    let guarded = input.content.is_some();
+    if guarded && !args.force {
+        guard()?;
     }
-    let variables = UpdateDocumentVariables { id, input };
-    crate::hook::prepare::<UpdateDocument>(ctx, &args.hook, variables)
+    let mut batch = Batch::new(ctx, &args.hook)?;
+    let pending = batch.add::<UpdateDocument>(UpdateDocumentVariables {
+        id: id.clone(),
+        input,
+    })?;
+    // A hook may have added content to an update that had none.
+    if !guarded && !args.force && pending.variables().input.content.is_some() {
+        guard()?;
+    }
+    Ok(batch.finish()?.map(|approval| pending.approve(&approval)))
 }
 
 async fn for_edit(client: &LinearClient, id: &str) -> Result<DocumentForEdit> {

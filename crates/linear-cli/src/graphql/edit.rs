@@ -22,13 +22,13 @@
 //! or set), which are the only two states this program sends for lists. Nullable input-object fields are not covered yet; add a forwarding
 //! `cynic::InputObject` impl together with a derive that uses it.
 //!
-//! `Edit<T>` is serialization-only. It carries a `Deserialize` impl solely because
-//! [`cynic::Enum`] requires `DeserializeOwned`, and that impl always fails:
-//! a lenient impl would turn a missing field into `Clear` (serde feeds
-//! missing fields through `deserialize_option`), silently converting "leave
-//! alone" into "clear" in any future input derive.
+//! Reading one back, as a hook's rewrite of an input is, takes null as
+//! `Clear` and any other value as `Set`. A field that may be missing needs
+//! `#[serde(default)]`, which makes it `Unchanged`; without it a missing key
+//! is an error. Never read one through `Option`: serde takes a missing
+//! `Option` as `None`, which would turn "leave alone" into "clear".
 
-use serde::de::{Deserialize, Deserializer, Error as _};
+use serde::de::{Deserialize, DeserializeOwned, Deserializer, Error as _};
 use serde::ser::{Error as _, Serialize, Serializer};
 
 use crate::graphql::schema;
@@ -98,12 +98,15 @@ impl<T: Serialize> Serialize for Edit<T> {
     }
 }
 
-impl<'de, T> Deserialize<'de> for Edit<T> {
-    /// Always fails. See the module documentation for why this exists.
-    fn deserialize<D: Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
-        Err(D::Error::custom(
-            "Edit<T> is a write-only adapter and cannot be deserialized",
-        ))
+impl<'de, T: DeserializeOwned> Deserialize<'de> for Edit<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Unlike `Option`, a `Value` is never read from a missing key.
+        match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::Null => Ok(Self::Clear),
+            value => serde_json::from_value(value)
+                .map(Self::Set)
+                .map_err(D::Error::custom),
+        }
     }
 }
 
@@ -161,24 +164,28 @@ mod tests {
     }
 
     #[test]
-    fn deserialization_always_fails_so_a_missing_field_can_never_become_clear() {
-        for body in ["null", "true", "1", r#""x""#] {
-            let error = serde_json::from_str::<Edit<bool>>(body).expect_err(body);
-            assert!(
-                error
-                    .to_string()
-                    .contains("Edit<T> is a write-only adapter and cannot be deserialized"),
-                "{body}: {error}"
-            );
+    fn a_missing_key_is_unchanged_or_an_error_and_never_clears() {
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        struct Defaulted {
+            #[serde(default)]
+            trashed: Edit<bool>,
         }
-        #[derive(serde::Deserialize)]
-        struct Probe {
+        #[derive(Debug, serde::Deserialize)]
+        struct Forgotten {
             #[allow(dead_code)]
             trashed: Edit<bool>,
         }
-        for body in ["{}", r#"{"trashed":null}"#, r#"{"trashed":true}"#] {
-            assert!(serde_json::from_str::<Probe>(body).is_err(), "{body}");
+        for (body, trashed) in [
+            ("{}", Edit::Unchanged),
+            (r#"{"trashed":null}"#, Edit::Clear),
+            (r#"{"trashed":false}"#, Edit::Set(false)),
+        ] {
+            let read: Defaulted = serde_json::from_str(body).expect(body);
+            assert_eq!(read, Defaulted { trashed }, "{body}");
         }
+        let error = serde_json::from_str::<Forgotten>("{}").expect_err("no default");
+        assert!(error.to_string().contains("missing field"), "{error}");
+        assert!(serde_json::from_str::<Defaulted>(r#"{"trashed":1}"#).is_err());
     }
 
     #[test]

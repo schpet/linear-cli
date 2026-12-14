@@ -173,7 +173,8 @@ fn global_rewrites_compose_in_id_order_on_every_comment_target() {
 }
 
 /// A key a rewrite leaves out stays as the command built it, and printing
-/// nothing, or the same write, leaves the body untouched.
+/// nothing, or the same write, leaves the body untouched. The text is sent
+/// exactly as a hook prints it.
 #[test]
 fn a_rewrite_keeps_what_it_leaves_out_or_prints_unchanged() {
     let api = MockLinear::start();
@@ -186,7 +187,6 @@ fn a_rewrite_keeps_what_it_leaves_out_or_prints_unchanged() {
             } }),
         )
         .on("AddComment", created_comment());
-    // The replacement is normalized like `--body-file` text.
     let cli = Cli::for_api(&api).file(GLOBAL_CONFIG, CREDIT).script(
         "home/credit/run",
         "printf '%s\\n' '{\"input\":{\"body\":\"Short  \\n\"}}'",
@@ -194,7 +194,7 @@ fn a_rewrite_keeps_what_it_leaves_out_or_prints_unchanged() {
     cli.run(&comment_add(&["--reply-to", PARENT])).success();
     assert_eq!(
         api.variables("AddComment"),
-        json!({ "input": { "body": "Short", "parentId": PARENT, "issueId": "ENG-1" } })
+        json!({ "input": { "body": "Short  \n", "parentId": PARENT, "issueId": "ENG-1" } })
     );
 
     for script in ["exit 0", "cat"] {
@@ -257,48 +257,55 @@ fn a_rewrite_replaces_a_new_issues_description_and_checks_see_it() {
     assert_eq!(api.variables("AddComment")["input"]["body"], "Hi -- credit");
 }
 
-/// Linear fills an omitted description from the team's template, so a
-/// rewrite can replace only a description the command sends.
+/// A rewrite can set what the command leaves out, change what it sends and
+/// remove a value with null.
 #[test]
-fn a_rewrite_cannot_add_a_description_the_create_does_not_send() {
-    let sandbox = |api: &MockLinear, script: &str| {
-        Cli::for_api(api)
-            .env("LINEAR_TEAM_ID", "ENG")
-            .env("LINEAR_ISSUE_CREATE_ASSIGN_SELF", "never")
-            .file(GLOBAL_CONFIG, CREDIT_BOTH)
-            .script("home/credit/run", script)
-    };
+fn a_rewrite_changes_any_field_of_a_new_issue() {
     let api = MockLinear::start();
     api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"))
         .on("CreateIssue", created_issue());
-    sandbox(&api, &appending(" -- credit"))
-        .run(&CREATE)
+    Cli::for_api(&api)
+        .env("LINEAR_TEAM_ID", "ENG")
+        .env("LINEAR_ISSUE_CREATE_ASSIGN_SELF", "never")
+        .file(GLOBAL_CONFIG, CREDIT_BOTH)
+        .script(
+            "home/credit/run",
+            r#"echo '{"input":{"title":"editor: Plain","priority":3,"labelIds":["bug"],"dueDate":null}}'"#,
+        )
+        .run(&[&CREATE[..], &["--due-date", "2026-12-24"]].concat())
         .success();
-    let input = api.variables("CreateIssue")["input"].clone();
-    assert!(input.get("description").is_none(), "{input}");
-    assert_eq!(input["useDefaultTemplate"], true);
+    assert_eq!(
+        api.variables("CreateIssue")["input"],
+        json!({
+            "title": "editor: Plain", "teamId": "team-eng-id", "priority": 3,
+            "labelIds": ["bug"], "dueDate": null, "useDefaultTemplate": true
+        })
+    );
+}
 
+/// A comment a hook put elsewhere is not reported on the issue named.
+#[test]
+fn a_comment_a_hook_moved_is_not_reported_where_the_command_put_it() {
     let api = MockLinear::start();
-    api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"));
-    sandbox(&api, r#"echo '{"input":{"description":"Credit"}}'"#)
-        .run(&CREATE)
-        .failure()
-        .stderr_has(
-            "Hook credit set `input.description`, but this issue.create sends no text there",
-        );
-    assert!(!sent(&api, "CreateIssue"));
+    api.on("AddComment", created_comment());
+    let run = Cli::for_api(&api)
+        .file(GLOBAL_CONFIG, CREDIT)
+        .script("home/credit/run", "sed s/ENG-1/ENG-2/")
+        .run(&comment_add(&[]));
+    run.success();
+    assert_eq!(
+        run.stdout,
+        "✓ Added comment where a hook put it\nhttps://linear.app/acme/comment-new\n"
+    );
+    assert_eq!(api.variables("AddComment")["input"]["issueId"], "ENG-2");
 }
 
 #[test]
 fn an_invalid_rewrite_or_checker_output_sends_nothing() {
     for (output, message) in [
         (
-            r#"echo '{"input":{"body":"x","issueId":"ENG-2"}}'"#,
-            "Hook credit changed `input.issueId`; a rewrite can only change `input.body`",
-        ),
-        (
-            r#"echo '{"input":{"body":"x","parentId":null}}'"#,
-            "changed `input.parentId`",
+            r#"echo '{"input":{"boddy":"x"}}'"#,
+            "Hook credit printed an invalid `input.boddy`: unknown field",
         ),
         (
             r#"echo '{"op":"issue.create","input":{"body":"x"}}'"#,
@@ -306,24 +313,20 @@ fn an_invalid_rewrite_or_checker_output_sends_nothing() {
         ),
         (
             r#"echo '{"body":"x"}'"#,
-            "printed no `input`; print the object it read, with `input.body` changed",
+            "printed no `input`; print the object it read, with `input` changed",
         ),
         (r#"echo '{"input":"x"}'"#, "`input` that is not an object"),
         (
             r#"echo '{"input":{"body":1}}'"#,
-            "`input.body` that is not a string",
+            "printed an invalid `input.body`: invalid type",
         ),
         (
             r#"echo '{"input":{"body":null}}'"#,
-            "`input.body` that is not a string",
+            "printed an invalid `input.body`: invalid type: null",
         ),
         ("cat; echo '{}'", "did not print one JSON object"),
         (r#"echo '["x"]'"#, "did not print one JSON object"),
         ("printf ' \\n'", "did not print one JSON object"),
-        (
-            r#"echo '{"input":{"body":" "}}'"#,
-            "left `input.body` blank",
-        ),
         (
             "echo 'bye' >&2; exit 3",
             "Hook credit failed (exit status: 3): bye",
@@ -752,8 +755,7 @@ fn dry_run_prints_the_final_write_and_its_body_posts_again_unchanged() {
         GLOBAL_CONFIG,
         "[hooks.credit]\non = [\"comment.create\"]\nrewrite = \"~/credit/run\"\n",
     );
-    // The rewrite leaves trailing whitespace, which is dropped.
-    let cli = cli.script("home/credit/run", &appending("\\\\n\\\\n-- bot\\\\n  "));
+    let cli = cli.script("home/credit/run", &appending("\\\\n\\\\n-- bot"));
     let preview = cli.run(&comment_add(&["--dry-run"]));
     preview.success();
     assert!(api.requests().is_empty());

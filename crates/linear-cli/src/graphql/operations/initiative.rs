@@ -98,7 +98,10 @@ pub struct CreateInitiativeVariables {
     pub input: InitiativeCreateInput,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq, Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "InitiativeCreateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -374,7 +377,17 @@ pub struct CurrentInitiative {
     pub color: Option<String>,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject,
+    schemars::JsonSchema,
+    serde::Deserialize,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "InitiativeUpdateInput")]
 #[schemars(
     rename_all = "camelCase",

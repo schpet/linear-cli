@@ -189,6 +189,21 @@ fn attach_runs_the_comment_hooks_before_uploading() {
     );
 }
 
+/// The attachment carries only the comment's text, so a hook that puts the
+/// comment elsewhere stops it before the upload.
+#[test]
+fn attach_refuses_a_hook_that_changes_more_than_the_comments_text() {
+    let api = MockLinear::start();
+    api.on("GetIssueId", issue_id(ISSUE_1));
+    hooked(&api, "exit 0")
+        .script("home/credit/run", "sed s/ENG-1/ENG-2/")
+        .run(&WITH_COMMENT)
+        .failure()
+        .stderr_has("A hook changed more than the `body` of the comment")
+        .stderr_has("linear issue comment add --attach");
+    assert_eq!(api.operations(), ["GetIssueId"]);
+}
+
 /// Without --comment there is no comment: broken comment hooks do not stop
 /// the upload, and a preview shows the upload and the attachment.
 #[test]

@@ -58,6 +58,7 @@ fn add(ctx: &Ctx, args: &InitiativeCommentAdd) -> Result<()> {
         "initiative",
         original,
         args.reply_to.as_deref(),
+        write.moved,
         &comment,
     ))
 }

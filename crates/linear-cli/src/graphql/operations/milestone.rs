@@ -17,7 +17,10 @@ pub struct CreateProjectMilestoneVariables {
 
 /// Absent optionals are omitted; supplied strings, including empty ones, are
 /// sent verbatim.
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq, Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "ProjectMilestoneCreateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -86,7 +89,8 @@ pub struct UpdateProjectMilestoneVariables {
 }
 
 /// Absent values are omitted; update never clears an existing field.
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[derive(cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "ProjectMilestoneUpdateInput")]
 #[schemars(
     rename_all = "camelCase",
