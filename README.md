@@ -96,7 +96,7 @@ nix profile install github:schpet/linear-cli/stable
 nix profile upgrade <name>
 ```
 
-or use it as a flake input, which `nix flake update linear-cli` moves to the newest release:
+or use it as a flake input, and run `nix flake update linear-cli` in your flake's directory to move to the newest release:
 
 ```nix
 inputs.linear-cli.url = "github:schpet/linear-cli/stable";
