@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [4.2.1] - 2026-12-14
+
 ### Added
 
 - Hooks let you validate the writes `linear` sends to Linear, and modify their text, with your own scripts. Every write command takes `--dry-run` to preview them. See [docs/hooks.md](https://github.com/schpet/linear-cli/blob/main/docs/hooks.md) ([#321](https://github.com/schpet/linear-cli/issues/321))
@@ -986,7 +988,8 @@ Every `--json` output follows one rule. Lists are a JSON array of entities, with
 - adds a -t, --title flag to the `issue pr` command, allowing you to provide a PR title that is different than linear's issue title
 - allows linear issue identifiers to be passed in as arguments to the issue commands as an alternative to parsing the branch name, e.g. `linear issue show ABC-123`
 
-[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.2.1...HEAD
+[4.2.1]: https://github.com/schpet/linear-cli/compare/v4.1.0...v4.2.1
 [4.1.0]: https://github.com/schpet/linear-cli/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/schpet/linear-cli/compare/v3.1.0...v4.0.0
 [4.0.0-alpha.5]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.4...v4.0.0-alpha.5
