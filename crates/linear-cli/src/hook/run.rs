@@ -3,7 +3,7 @@
 //! `--dry-run` or the [`Prepared`] writes.
 use std::time::Duration;
 
-use super::protocol::{AttachmentProposal, Covered, Envelope, FileUploadInput, Rewrite, Write};
+use super::protocol::{AttachmentProposal, Covered, Envelope, FileUploadInput, Write, rewrite};
 use super::trust::{self, Status};
 use super::{Hook, Op, Phase, Prepared};
 use crate::cli::HookArgs;
@@ -21,7 +21,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most a hook may print to stdout or to stderr.
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 
-const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A rewrite may instead print the Markdown it replaces, such as {\"body\": \"…\"} for a comment; `linear hook schema` names it for each operation. See `docs/hooks.md`.";
+const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A rewrite may instead print the same JSON back with its Markdown changed, such as `input.body` for a comment; `linear hook schema` names the field for each operation. See `docs/hooks.md`.";
 
 /// Before any lookup, editor or prompt, so nothing typed is lost to it:
 /// fails on a `--skip-hook` that names no hook on any operation the command
@@ -273,7 +273,9 @@ impl<'a> Batch<'a> {
                 Outcome::Declined => {}
                 Outcome::Accept(stdout) if stdout.is_empty() => {}
                 Outcome::Accept(stdout) => {
-                    variables = rewrite::<M>(&hook.id, &variables, &stdout)?;
+                    variables = rewrite::<M>(&variables, &input, &stdout).map_err(|message| {
+                        Error::new(format!("Hook {} {message}", hook.id)).with_hint(PROTOCOL_HINT)
+                    })?;
                 }
                 Outcome::Refuse(stderr) => return Err(refusal(&[(&hook.id, stderr)])),
             }
@@ -442,28 +444,6 @@ fn refusal(refusals: &[(&str, Vec<u8>)]) -> Error {
         }
     }
     Error::refused(message)
-}
-
-/// `variables` with the fields a rewrite printed in place of their own. The
-/// output is decoded straight from its bytes, so an unknown or repeated key
-/// is an error.
-fn rewrite<M: Covered>(id: &str, variables: &M::Variables, stdout: &[u8]) -> Result<M::Variables> {
-    let invalid =
-        |message: String| Error::new(format!("Hook {id} {message}")).with_hint(PROTOCOL_HINT);
-    // Config refuses a rewrite on an operation that can only be checked.
-    assert!(
-        M::Rewrite::NAME.is_some(),
-        "hook {id} ran as a rewrite on {}",
-        M::OP
-    );
-    // A derived struct also decodes from a JSON array, so the shape is
-    // checked first.
-    if stdout.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-        return Err(invalid("did not print a JSON object".to_owned()));
-    }
-    let output: M::Rewrite = serde_json::from_slice(stdout)
-        .map_err(|error| invalid(format!("printed an invalid rewrite: {error}")))?;
-    output.apply(variables).map_err(invalid)
 }
 
 impl Prepared<AttachmentCreate> {

@@ -18,13 +18,11 @@ pub enum HookCommand {
     /// them changes. Global hooks are always trusted. This needs a
     /// terminal: an agent must ask the user to run it.
     Trust(HookTrust),
-    /// Print the JSON Schema of what a hook reads and a rewrite prints
+    /// Print the JSON Schema of the writes a hook reads and a rewrite prints
     ///
-    /// The schema's root validates the JSON a hook reads on stdin,
-    /// `#/$defs/CommentRewrite` the `{"body": …}` a comment rewrite prints,
-    /// and `#/$defs/IssueCreateRewrite` the `{"description": …}` a rewrite
-    /// of a new issue prints. It describes this version of linear. Save it with
-    /// `linear hook schema > hook.schema.json`. It needs no login or
+    /// It validates the JSON a hook reads on stdin, which a rewrite prints
+    /// back with its text changed. It describes this version of linear. Save
+    /// it with `linear hook schema > hook.schema.json`. It needs no login or
     /// config.
     Schema,
 }

@@ -22,10 +22,10 @@ fn seen(cli: &Cli, name: &str) -> Value {
     serde_json::from_str(&cli.read(&format!("home/{name}.json"))).expect("envelope is JSON")
 }
 
-/// A rewrite that prints `{"body": …}`, the envelope's body with `text`
-/// appended. The test bodies hold no escaped quotes.
+/// A rewrite that appends `text` to a comment's body or an issue's
+/// description, if the write sends one. The test texts hold no escaped quotes.
 fn appending(text: &str) -> String {
-    format!(r#"sed 's/^.*"input":{{"body":"\([^"]*\)".*$/{{"body":"\1{text}"}}/'"#)
+    format!(r#"sed -E 's/"(body|description)":"([^"]*)"/"\1":"\2{text}"/'"#)
 }
 
 /// A comment rewrite hook `credit` in the global config.
@@ -34,20 +34,6 @@ const CREDIT: &str = "[hooks.credit]\non = [\"comment.create\"]\nrewrite = \"~/c
 /// A rewrite hook `credit` on comments and new issues in the global config.
 const CREDIT_BOTH: &str =
     "[hooks.credit]\non = [\"issue.create\", \"comment.create\"]\nrewrite = \"~/credit/run\"\n";
-
-/// A rewrite on both that appends `text` to a comment's body or to a new
-/// issue's description, and prints nothing for an issue without one. The
-/// texts hold no escaped quotes.
-fn crediting(text: &str) -> String {
-    format!(
-        r#"input=$(cat)
-case "$input" in
-  *'"op":"comment.create"'*) printf '%s\n' "$input" | {comment} ;;
-  *'"description":'*) printf '%s\n' "$input" | sed 's/^.*"description":"\([^"]*\)".*$/{{"description":"\1{text}"}}/' ;;
-esac"#,
-        comment = appending(text)
-    )
-}
 
 fn created_issue() -> Value {
     json!({ "issueCreate": { "success": true, "issue": {
@@ -186,10 +172,10 @@ fn global_rewrites_compose_in_id_order_on_every_comment_target() {
     );
 }
 
-/// A rewrite prints only the body: the comment's target and reply stay as
-/// the command built them, and printing nothing leaves the body untouched.
+/// A key a rewrite leaves out stays as the command built it, and printing
+/// nothing, or the same write, leaves the body untouched.
 #[test]
-fn a_rewrite_prints_only_the_body_and_keeps_the_target() {
+fn a_rewrite_keeps_what_it_leaves_out_or_prints_unchanged() {
     let api = MockLinear::start();
     api.on("GetIssueId", json!({ "issue": { "id": "issue-1-id" } }))
         .on(
@@ -199,12 +185,11 @@ fn a_rewrite_prints_only_the_body_and_keeps_the_target() {
                 "initiativeId": null, "documentContentId": null
             } }),
         )
-        .on("AddComment", created_comment())
         .on("AddComment", created_comment());
     // The replacement is normalized like `--body-file` text.
     let cli = Cli::for_api(&api).file(GLOBAL_CONFIG, CREDIT).script(
         "home/credit/run",
-        "printf '%s\\n' '{\"body\":\"Short  \\n\"}'",
+        "printf '%s\\n' '{\"input\":{\"body\":\"Short  \\n\"}}'",
     );
     cli.run(&comment_add(&["--reply-to", PARENT])).success();
     assert_eq!(
@@ -212,14 +197,20 @@ fn a_rewrite_prints_only_the_body_and_keeps_the_target() {
         json!({ "input": { "body": "Short", "parentId": PARENT, "issueId": "ENG-1" } })
     );
 
-    let cli = cli.script("home/credit/run", "exit 0");
-    cli.run(&["issue", "comment", "add", "ENG-1", "--body", " Hi \n\n"])
-        .success();
-    let last = api.requests().into_iter().last().expect("AddComment");
-    assert_eq!(
-        last.variables,
-        json!({ "input": { "body": " Hi \n\n", "issueId": "ENG-1" } })
-    );
+    for script in ["exit 0", "cat"] {
+        api.on("AddComment", created_comment());
+        let run = Cli::for_api(&api)
+            .file(GLOBAL_CONFIG, CREDIT)
+            .script("home/credit/run", script)
+            .run(&["issue", "comment", "add", "ENG-1", "--body", " Hi \n\n"]);
+        run.success();
+        let last = api.requests().into_iter().last().expect("AddComment");
+        assert_eq!(
+            last.variables,
+            json!({ "input": { "body": " Hi \n\n", "issueId": "ENG-1" } }),
+            "{script}"
+        );
+    }
 }
 
 /// One rewrite credits comments and new issues; the checks see the credited
@@ -236,7 +227,7 @@ fn a_rewrite_replaces_a_new_issues_description_and_checks_see_it() {
                 "{CREDIT_BOTH}[hooks.gate]\non = [\"issue.create\"]\ncheck = \"~/gate/run\"\n"
             ),
         )
-        .script("home/credit/run", &crediting(" -- credit"))
+        .script("home/credit/run", &appending(" -- credit"))
         .script("home/gate/run", &saving("gate", "exit 0"));
     let args = [
         "issue",
@@ -280,60 +271,59 @@ fn a_rewrite_cannot_add_a_description_the_create_does_not_send() {
     let api = MockLinear::start();
     api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"))
         .on("CreateIssue", created_issue());
-    sandbox(&api, &crediting(" -- credit"))
+    sandbox(&api, &appending(" -- credit"))
         .run(&CREATE)
         .success();
     let input = api.variables("CreateIssue")["input"].clone();
     assert!(input.get("description").is_none(), "{input}");
     assert_eq!(input["useDefaultTemplate"], true);
 
-    for (output, message) in [
-        (
-            "echo '{\"description\":\"Credit\"}'",
-            "Hook credit printed `description`, but this issue.create sends none",
-        ),
-        ("echo '{\"body\":\"Credit\"}'", "unknown field `body`"),
-    ] {
-        let api = MockLinear::start();
-        api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"));
-        sandbox(&api, output)
-            .run(&CREATE)
-            .failure()
-            .stderr_has(message);
-        assert!(!sent(&api, "CreateIssue"), "{output}");
-    }
+    let api = MockLinear::start();
+    api.on("ResolveTeam", resolved("team-eng-id", "ENG", "Engineering"));
+    sandbox(&api, r#"echo '{"input":{"description":"Credit"}}'"#)
+        .run(&CREATE)
+        .failure()
+        .stderr_has(
+            "Hook credit set `input.description`, but this issue.create sends no text there",
+        );
+    assert!(!sent(&api, "CreateIssue"));
 }
 
 #[test]
 fn an_invalid_rewrite_or_checker_output_sends_nothing() {
     for (output, message) in [
-        // Even a target key that matches the input is not part of a rewrite.
         (
-            "echo '{\"body\":\"x\",\"issueId\":\"ENG-1\"}'",
-            "unknown field `issueId`",
+            r#"echo '{"input":{"body":"x","issueId":"ENG-2"}}'"#,
+            "Hook credit changed `input.issueId`; a rewrite can only change `input.body`",
         ),
         (
-            "echo '{\"body\":\"x\",\"parentId\":null}'",
-            "unknown field `parentId`",
+            r#"echo '{"input":{"body":"x","parentId":null}}'"#,
+            "changed `input.parentId`",
         ),
         (
-            "echo '{\"body\":\"x\",\"extra\":1}'",
-            "unknown field `extra`",
+            r#"echo '{"op":"issue.create","input":{"body":"x"}}'"#,
+            "changed `op`",
         ),
         (
-            "echo '{\"body\":\"x\",\"body\":\"x\"}'",
-            "duplicate field `body`",
+            r#"echo '{"body":"x"}'"#,
+            "printed no `input`; print the object it read, with `input.body` changed",
         ),
-        ("echo '{}'", "missing field `body`"),
-        ("echo '{\"body\":1}'", "invalid type"),
-        ("echo '{\"body\":null}'", "invalid type"),
+        (r#"echo '{"input":"x"}'"#, "`input` that is not an object"),
         (
-            "echo '{\"body\":\"x\"} {\"body\":\"y\"}'",
-            "trailing characters",
+            r#"echo '{"input":{"body":1}}'"#,
+            "`input.body` that is not a string",
         ),
-        ("echo '[\"x\"]'", "did not print a JSON object"),
-        ("printf ' \\n'", "did not print a JSON object"),
-        ("echo '{\"body\":\" \"}'", "left `body` blank"),
+        (
+            r#"echo '{"input":{"body":null}}'"#,
+            "`input.body` that is not a string",
+        ),
+        ("cat; echo '{}'", "did not print one JSON object"),
+        (r#"echo '["x"]'"#, "did not print one JSON object"),
+        ("printf ' \\n'", "did not print one JSON object"),
+        (
+            r#"echo '{"input":{"body":" "}}'"#,
+            "left `input.body` blank",
+        ),
         (
             "echo 'bye' >&2; exit 3",
             "Hook credit failed (exit status: 3): bye",
@@ -915,7 +905,7 @@ fn an_attachment_comment_is_rewritten_as_a_comment_and_sent_once() {
     let cli = Cli::for_api(&api)
         .file(GLOBAL_CONFIG, CREDIT_BOTH)
         .file("cwd/shot.png", "png")
-        .script("home/credit/run", &crediting(" (bot)"));
+        .script("home/credit/run", &appending(" (bot)"));
     cli.run(&attach).success();
     assert_eq!(
         api.variables("AttachmentCreate")["input"]["commentBody"],
@@ -933,7 +923,7 @@ fn an_attachment_comment_is_rewritten_as_a_comment_and_sent_once() {
             ),
         )
         .file("cwd/shot.png", "png")
-        .script("home/credit/run", &crediting(" (bot)"))
+        .script("home/credit/run", &appending(" (bot)"))
         .script(
             "home/gate/run",
             &saving("gate", "echo 'no files' >&2; exit 2"),
@@ -998,15 +988,6 @@ fn hook_schema_needs_no_login_or_config_and_matches_the_committed_copy() {
         .collect::<Vec<_>>();
     assert_eq!(ops.len(), 39);
     assert_eq!(ops[..3], ["issue.create", "issue.update", "issue.archive"]);
-    // The docs point at these fragments.
-    for name in [
-        "CommentCreateInput",
-        "CommentRewrite",
-        "IssueCreateRewrite",
-        "DocumentUpdateRewrite",
-    ] {
-        assert!(schema["$defs"][name].is_object(), "{name}");
-    }
     // Descriptions are for hook authors, not rustdoc.
     fn descriptions(value: &Value, found: &mut Vec<String>) {
         match value {
@@ -1240,7 +1221,7 @@ fn a_description_typed_in_the_wizard_is_saved_when_a_hook_refuses_the_issue() {
             );
         let cli = sandbox_tmp(drafting(&api, REFUSING))
             .file(GLOBAL_CONFIG, &format!("{CREDIT_BOTH}{GATE}"))
-            .script("home/credit/run", &crediting(" -- credit"))
+            .script("home/credit/run", &appending(" -- credit"))
             .stub_bin("git", "exit 1")
             .stub_bin("jj", "exit 1");
         let run = cli.run_tty(

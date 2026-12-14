@@ -12,9 +12,6 @@ use crate::graphql::operations::comment::{AddComment, CommentCreateInput};
 use crate::graphql::operations::issue::{
     CreateIssue, IssueCreateInput, IssueUpdateInput, SlaDayCountType, UpdateIssue,
 };
-use crate::graphql::operations::status_update::{
-    InitiativeEditInput, InitiativeEditVariables, ProjectEditInput, ProjectEditVariables,
-};
 use crate::graphql::scalars::{Json, TimelessDate};
 
 #[derive(Clone, Copy)]
@@ -234,9 +231,9 @@ fn each_op_branch_is_open_and_lists_the_envelope_in_wire_order() {
         assert_eq!(properties["v"]["const"], 1, "{op}");
         assert_eq!(properties["op"]["const"], op.name());
         let description = branch["description"].as_str().expect("a description");
-        match rewrite(op) {
-            Some(output) => assert!(
-                description.contains(&format!("`#/$defs/{}`", output.name)),
+        match markdown_field(op) {
+            Some(field) => assert!(
+                description.contains(&format!("A rewrite can change `input.{field}`")),
                 "{op}: {description}"
             ),
             None => assert!(description.contains("Check only"), "{op}: {description}"),
@@ -252,7 +249,7 @@ fn the_schema_has_no_format_keywords() {
 
 /// Every object a hook reads keeps unknown keys and every string takes any
 /// value, so a hook that validates its stdin keeps working when linear adds
-/// a key or Linear adds an enum value. Only what a rewrite prints is closed.
+/// a key or Linear adds an enum value.
 #[test]
 fn the_schema_is_open_and_has_no_enums() {
     fn walk(path: &str, value: &Value) {
@@ -276,151 +273,126 @@ fn the_schema_is_open_and_has_no_enums() {
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
     }
-    let mut schema = schema();
-    let defs = schema["$defs"].as_object_mut().expect("$defs");
-    for output in Op::ALL.into_iter().filter_map(rewrite) {
-        defs.shift_remove(output.name)
-            .unwrap_or_else(|| panic!("{} is defined", output.name));
-    }
-    walk("#", &schema);
+    walk("#", &schema());
 }
 
-/// A rewrite prints exactly one text field, not blank, closed like the CLI's
-/// decoder; an operation that can only be checked has no output.
 #[test]
-fn each_rewrite_output_is_closed_and_holds_only_its_field() {
-    let schema = schema();
-    let outputs = Op::ALL
+fn rewrites_change_the_fields_linear_documents_as_markdown() {
+    let rewritable = Op::ALL
         .into_iter()
-        .map(|op| (op, rewrite(op).map(|output| output.name)))
-        .collect::<Vec<_>>();
-    let rewritable = outputs
-        .iter()
-        .filter_map(|(op, name)| name.map(|name| (*op, name)))
+        .filter_map(|op| markdown_field(op).map(|field| (op, field)))
         .collect::<Vec<_>>();
     assert_eq!(
         rewritable,
         [
-            (Op::IssueCreate, "IssueCreateRewrite"),
-            (Op::IssueUpdate, "IssueUpdateRewrite"),
-            (Op::CommentCreate, "CommentRewrite"),
-            (Op::CommentUpdate, "CommentUpdateRewrite"),
-            (Op::DocumentCreate, "DocumentCreateRewrite"),
-            (Op::DocumentUpdate, "DocumentUpdateRewrite"),
-            (Op::ProjectCreate, "ProjectCreateRewrite"),
-            (Op::ProjectUpdate, "ProjectUpdateRewrite"),
-            (Op::ProjectUpdateCreate, "ProjectUpdateCreateRewrite"),
-            (Op::ProjectUpdateUpdate, "ProjectUpdateUpdateRewrite"),
-            (Op::MilestoneCreate, "MilestoneCreateRewrite"),
-            (Op::MilestoneUpdate, "MilestoneUpdateRewrite"),
-            (Op::InitiativeUpdateCreate, "InitiativeUpdateCreateRewrite"),
-            (Op::InitiativeUpdateUpdate, "InitiativeUpdateUpdateRewrite"),
+            (Op::IssueCreate, "description"),
+            (Op::IssueUpdate, "description"),
+            (Op::CommentCreate, "body"),
+            (Op::CommentUpdate, "body"),
+            (Op::DocumentCreate, "content"),
+            (Op::DocumentUpdate, "content"),
+            (Op::ProjectCreate, "content"),
+            (Op::ProjectUpdate, "content"),
+            (Op::ProjectUpdateCreate, "body"),
+            (Op::ProjectUpdateUpdate, "body"),
+            (Op::MilestoneCreate, "description"),
+            (Op::MilestoneUpdate, "description"),
+            (Op::InitiativeUpdateCreate, "body"),
+            (Op::InitiativeUpdateUpdate, "body"),
         ]
     );
-    for (op, name) in &outputs {
-        assert_eq!(name.is_some(), op.rewritable(), "{op}");
-    }
-    let field = |name: &str| match name {
-        "IssueCreateRewrite"
-        | "IssueUpdateRewrite"
-        | "MilestoneCreateRewrite"
-        | "MilestoneUpdateRewrite" => "description",
-        "DocumentCreateRewrite"
-        | "DocumentUpdateRewrite"
-        | "ProjectCreateRewrite"
-        | "ProjectUpdateRewrite" => "content",
-        _ => "body",
-    };
-    // The two published in 4.2.0-alpha.2 keep their wording.
-    let blank = |name: &str| match name {
-        "CommentRewrite" => "a comment",
-        "IssueCreateRewrite" => "a description",
-        _ => "it",
-    };
-    for (_, name) in rewritable {
-        let (field, blank) = (field(name), blank(name));
-        let output = &schema["$defs"][name];
-        assert_eq!(output["type"], "object", "{name}");
-        assert_eq!(output["additionalProperties"], false, "{name}");
-        assert_eq!(output["required"], json!([field]), "{name}");
-        assert_eq!(
-            output["properties"],
-            json!({ field: {
-                "type": "string",
-                "description": format!("Blank text is refused: a rewrite cannot empty {blank}."),
-                "pattern": "[^\\s\\u0085]"
-            } }),
-            "{name}"
-        );
-        let keys = output
-            .as_object()
-            .expect("an object")
-            .keys()
-            .map(String::as_str)
-            .collect::<BTreeSet<_>>();
-        assert_eq!(
-            keys,
-            BTreeSet::from([
-                "type",
-                "properties",
-                "required",
-                "additionalProperties",
-                "description"
-            ]),
-            "{name}"
-        );
-    }
 }
 
-fn issue_rewrite(description: &str) -> IssueCreateRewrite {
-    IssueCreateRewrite {
-        description: description.to_owned(),
-    }
+/// `written` after a rewrite that edits the write it read with `change`.
+fn rewritten<M: Covered>(
+    written: &M::Variables,
+    change: impl FnOnce(&mut Value),
+) -> Result<M::Variables, String> {
+    let read = Envelope::new(M::write(written, Some("acme".to_owned())));
+    let mut printed = serde_json::to_value(&read).expect("encodes");
+    change(&mut printed);
+    rewrite::<M>(written, &read, printed.to_string().as_bytes())
 }
 
-/// An omitted description is Linear's to fill from a template, and a cleared
-/// one is the caller's choice: a rewrite replaces only text the command sets.
+/// Every field a write can send survives a rewrite, printed back or not.
 #[test]
-fn an_issue_rewrite_replaces_only_a_description_the_command_sets() {
-    let mut written = create(Fill::Minimal);
-    written.input.description = Edit::Set("Steps.".to_owned());
-    let rewritten = issue_rewrite("\u{feff}Steps.\n\n_Credit._\n\n")
-        .apply(&written)
-        .expect("replaces a set description");
-    let mut expected = written.clone();
-    expected.input.description = Edit::Set("Steps.\n\n_Credit._".to_owned());
-    assert_eq!(
-        serde_json::to_value(&rewritten).expect("encodes"),
-        serde_json::to_value(&expected).expect("encodes")
-    );
+fn a_rewrite_changes_only_the_text() {
+    for fill in [Fill::Set, Fill::Clear, Fill::Minimal] {
+        let mut written = create(fill);
+        written.input.description = Edit::Set("Steps.".to_owned());
+        let mut expected = written.clone();
+        expected.input.description = Edit::Set("    code\n- item".to_owned());
+        let expected = serde_json::to_value(&expected).expect("encodes");
+        let text = "\u{feff}    code\n- item\n\n";
+        for result in [
+            rewritten::<CreateIssue>(&written, |write| {
+                write["input"]["description"] = json!(text);
+            }),
+            rewritten::<CreateIssue>(&written, |write| {
+                *write = json!({ "input": { "description": text } });
+            }),
+        ] {
+            let result = result.expect("a changed description");
+            assert_eq!(serde_json::to_value(&result).expect("encodes"), expected);
+        }
+    }
+}
 
+/// A hook that reads numbers as floats prints `3` back as `3.0`.
+#[test]
+fn a_rewrite_may_print_a_number_another_way_but_not_change_it() {
+    let mut written = create(Fill::Set);
+    written.input.estimate = Edit::Set(3);
+    let print = |estimate: Value| {
+        rewritten::<CreateIssue>(&written, |write| write["input"]["estimate"] = estimate)
+    };
+    assert!(print(json!(3.0)).is_ok());
+    for changed in [json!(3.5), json!("3"), json!(null)] {
+        let Err(error) = print(changed) else {
+            panic!("a changed estimate")
+        };
+        assert!(error.contains("changed `input.estimate`"), "{error}");
+    }
+}
+
+/// An omitted text is Linear's to fill or keep, and a cleared one is the
+/// caller's choice: a rewrite can print them back but not set them.
+#[test]
+fn a_rewrite_cannot_add_text_the_write_does_not_send() {
     for description in [Edit::Unchanged, Edit::Clear] {
-        let mut written = create(Fill::Set);
-        written.input.description = description;
-        let error = issue_rewrite("Credit.")
-            .apply(&written)
-            .expect_err("nothing to replace");
-        assert!(error.contains("sends none"), "{error}");
+        let mut written = update(Fill::Set);
+        written.input.description = description.clone();
+        let same = rewritten::<UpdateIssue>(&written, |_| {}).expect("nothing changed");
+        assert_eq!(same.input.description, description);
+        let Err(error) = rewritten::<UpdateIssue>(&written, |write| {
+            write["input"]["description"] = json!("Credit.");
+        }) else {
+            panic!("nothing to replace")
+        };
+        assert!(
+            error.contains("this issue.update sends no text there"),
+            "{error}"
+        );
     }
 }
 
-/// Blank as the published pattern sees it, which also counts U+FEFF and
-/// U+0085; indentation inside the text is kept.
+/// Blank includes U+FEFF, which Rust doesn't count as whitespace. Text that
+/// was already blank, such as the body of a comment with only attachments,
+/// can be printed back.
 #[test]
-fn an_issue_rewrite_cannot_blank_the_description() {
-    let mut written = create(Fill::Minimal);
-    written.input.description = Edit::Set("Steps.".to_owned());
-    for blank in ["", " \n\t", " \u{feff}", "\u{85}", "\u{feff}\u{2003}"] {
-        let error = issue_rewrite(blank).apply(&written).expect_err("blank");
-        assert_eq!(error, "left `description` blank", "{blank:?}");
+fn a_rewrite_cannot_blank_the_text() {
+    let mut written = comment(Fill::Minimal);
+    for blank in [" \n\t", " \u{feff}", "\u{85}", "\u{feff}\u{2003}"] {
+        written.input.body = "Hi".to_owned();
+        let Err(error) = rewritten::<AddComment>(&written, |write| {
+            write["input"]["body"] = json!(blank);
+        }) else {
+            panic!("blank")
+        };
+        assert_eq!(error, "left `input.body` blank", "{blank:?}");
+        written.input.body = String::new();
+        rewritten::<AddComment>(&written, |_| {}).expect("already empty");
     }
-    let indented = issue_rewrite("    code\n- item")
-        .apply(&written)
-        .expect("indented Markdown");
-    assert_eq!(
-        indented.input.description,
-        Edit::Set("    code\n- item".to_owned())
-    );
 }
 
 #[test]
@@ -438,76 +410,4 @@ fn sla_type_lists_its_current_values_in_its_description() {
         let wire = wire.as_str().expect("a string");
         assert!(description.contains(&format!("`{wire}`")), "{description}");
     }
-}
-
-/// An update sends text only when it changes it, so a rewrite of an update
-/// that leaves the text alone, or clears it, has nothing to replace.
-#[test]
-fn an_update_rewrite_replaces_only_text_the_update_sends() {
-    let mut written = update(Fill::Minimal);
-    written.input.description = Edit::Set("Steps.".to_owned());
-    let rewritten = IssueUpdateRewrite {
-        description: "Steps.\n\n_Credit._\n".to_owned(),
-    }
-    .apply(&written)
-    .expect("replaces a description the update sets");
-    assert_eq!(
-        rewritten.input.description,
-        Edit::Set("Steps.\n\n_Credit._".to_owned())
-    );
-    assert_eq!(rewritten.input.title, Edit::Unchanged);
-
-    for description in [Edit::Unchanged, Edit::Clear] {
-        let mut written = update(Fill::Set);
-        written.input.description = description;
-        let error = IssueUpdateRewrite {
-            description: "Credit.".to_owned(),
-        }
-        .apply(&written)
-        .expect_err("nothing to replace");
-        assert_eq!(
-            error,
-            "printed `description`, but this issue.update sends none; print nothing when `input.description` is absent"
-        );
-    }
-}
-
-/// A status update edit that changes only its health sends no body, so a
-/// rewrite cannot add one.
-#[test]
-fn a_status_update_rewrite_cannot_add_a_body_to_a_health_edit() {
-    let health_only = ProjectEditVariables {
-        id: "update".to_owned(),
-        input: ProjectEditInput {
-            body: None,
-            health: Some(crate::graphql::operations::status_update::ProjectHealthInput::AtRisk),
-        },
-    };
-    let error = ProjectUpdateUpdateRewrite {
-        body: "Credit.".to_owned(),
-    }
-    .apply(&health_only)
-    .expect_err("no body to replace");
-    assert!(
-        error.contains("project-update.update sends none"),
-        "{error}"
-    );
-
-    let with_body = InitiativeEditVariables {
-        id: "update".to_owned(),
-        input: InitiativeEditInput {
-            body: Some("On track.".to_owned()),
-            health: None,
-        },
-    };
-    let rewritten = InitiativeUpdateUpdateRewrite {
-        body: "On track.\n\n_Credit._".to_owned(),
-    }
-    .apply(&with_body)
-    .expect("replaces the body");
-    assert_eq!(
-        rewritten.input.body.as_deref(),
-        Some("On track.\n\n_Credit._")
-    );
-    assert!(rewritten.input.health.is_none());
 }

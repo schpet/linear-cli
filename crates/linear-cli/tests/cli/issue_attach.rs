@@ -114,10 +114,7 @@ fn hooked(api: &MockLinear, gate: &str) -> Cli {
             "[hooks.credit]\non = [\"comment.create\"]\nrewrite = \"~/credit/run\"\n\
              [hooks.gate]\non = [\"comment.create\"]\ncheck = \"~/gate/run\"\n",
         )
-        .script(
-            "home/credit/run",
-            "printf '%s\\n' '{\"body\":\"See the screenshot -- credit\"}'",
-        )
+        .script("home/credit/run", "sed 's/See the screenshot/& -- credit/'")
         .script("home/gate/run", gate)
 }
 
