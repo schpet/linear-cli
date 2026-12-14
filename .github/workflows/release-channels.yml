@@ -1,0 +1,93 @@
+# Moves the release channel branches once a release is published, so Nix
+# users can follow releases with `github:schpet/linear-cli/stable` and
+# `nix flake update`, without pinning a tag by hand (#332):
+#
+# - `stable` is the newest stable release.
+# - `alpha` is the newest release of any kind, prereleases included, so it
+#   also reaches each stable release.
+#
+# It runs when the Release workflow finishes, and acts only when that run
+# succeeded on a tag push: a failed release leaves both branches where they
+# were, and rerunning the release once it is fixed moves them. A branch only
+# ever fast-forwards to the release's tagged commit. A release older than the
+# branch, such as a rerun of an earlier release, leaves it alone; one that
+# isn't on the branch's history fails this run. The `channels` ruleset blocks
+# deleting the branches and pushing anything but a fast-forward to them.
+#
+# The branches must exist before the first run (see CONTRIBUTING.md).
+name: Release channels
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  contents: write
+
+# No concurrency group: GitHub would drop all but one waiting run. Two runs
+# that race are safe, since a branch only moves by a fast-forward; the older
+# one's move is refused and that run fails.
+jobs:
+  update:
+    name: update stable and alpha
+    # Release also runs on pull requests, where it only plans.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Move the channel branches to the release
+        run: |
+          set -euo pipefail
+          repo=$GITHUB_REPOSITORY
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::expected a release tag such as v4.2.0 or v4.2.0-alpha.3, got '$TAG'"
+            exit 1
+          fi
+          tagged=$(gh api "repos/$repo/commits/$TAG" --jq .sha)
+          if [[ "$tagged" != "$SHA" ]]; then
+            echo "::error::$TAG points at $tagged, but the release was built from $SHA"
+            exit 1
+          fi
+          release=$(gh release view "$TAG" -R "$repo" --json isDraft,isPrerelease)
+          if [[ $(jq -r .isDraft <<<"$release") != false ]]; then
+            echo "::error::the $TAG release is still a draft"
+            exit 1
+          fi
+          prerelease=$(jq -r .isPrerelease <<<"$release")
+          # A prerelease has a `-` before any `+build` metadata.
+          if [[ "$prerelease" != $([[ "${TAG%%+*}" == *-* ]] && echo true || echo false) ]]; then
+            echo "::error::$TAG is marked prerelease=$prerelease on GitHub, which its version contradicts"
+            exit 1
+          fi
+
+          advance() {
+            local branch=$1 current status
+            if ! current=$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha); then
+              echo "::error::can't read the $branch branch; CONTRIBUTING.md says how to create it"
+              exit 1
+            fi
+            status=$(gh api "repos/$repo/compare/$current...$SHA" --jq .status)
+            case "$status" in
+              identical) echo "$branch is already at $TAG ($SHA)" ;;
+              behind) echo "$branch ($current) is newer than $TAG: left as it is" ;;
+              ahead)
+                gh api -X PATCH "repos/$repo/git/refs/heads/$branch" -f sha="$SHA" -F force=false >/dev/null
+                echo "$branch moved from $current to $TAG ($SHA)"
+                ;;
+              *)
+                echo "::error::$TAG ($SHA) is not on $branch's history ($current, $status); move $branch by hand"
+                exit 1
+                ;;
+            esac
+          }
+
+          # stable first, so a problem with alpha can't hold it back.
+          if [[ "$prerelease" == false ]]; then
+            advance stable
+          fi
+          advance alpha
