@@ -21,7 +21,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// The most a hook may print to stdout or to stderr.
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 
-const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A rewrite may instead print the same JSON back with its Markdown changed, such as `input.body` for a comment; `linear hook schema` names the field for each operation. See `docs/hooks.md`.";
+const PROTOCOL_HINT: &str = "A hook reads the write as JSON on stdin. It accepts by exiting 0 with no output and refuses by exiting 2 with its reasons on stderr; any other exit status is a failure. A rewrite may instead print the same JSON back with its `input` changed; `linear hook schema` describes it for each operation. See `docs/hooks.md`.";
 
 /// Before any lookup, editor or prompt, so nothing typed is lost to it:
 /// fails on a `--skip-hook` that names no hook on any operation the command

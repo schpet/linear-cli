@@ -56,6 +56,7 @@ fn add(ctx: &Ctx, args: &DocumentCommentAdd) -> Result<()> {
         "document",
         &document,
         args.reply_to.as_deref(),
+        write.moved,
         &comment,
     ))
 }

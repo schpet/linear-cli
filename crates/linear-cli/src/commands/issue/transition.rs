@@ -161,12 +161,8 @@ fn destination(
 pub(super) enum Plan {
     /// The issue keeps its status: there is no write, so no hook runs.
     Settled { why: Settled, state: String },
-    /// The update that moves it, for the hooks to approve, and the name of
-    /// the status it moves to.
-    Pending {
-        update: Box<UpdateIssueVariables>,
-        to: String,
-    },
+    /// The update that moves it, for the hooks to approve.
+    Pending(Box<UpdateIssueVariables>),
 }
 
 /// Whether `verb` would move `issue`, and the update that would.
@@ -196,16 +192,13 @@ pub(super) async fn plan(
     let team = &issue.team.key;
     let states = crate::refs::workflow_states::fetch(client, team.clone()).await?;
     let state = destination(verb, team, identifier, states)?;
-    Ok(Plan::Pending {
-        update: Box::new(UpdateIssueVariables {
-            id: identifier.clone(),
-            input: IssueUpdateInput {
-                state_id: Edit::Set(state.id.inner().to_owned()),
-                ..IssueUpdateInput::default()
-            },
-        }),
-        to: state.name,
-    })
+    Ok(Plan::Pending(Box::new(UpdateIssueVariables {
+        id: identifier.clone(),
+        input: IssueUpdateInput {
+            state_id: Edit::Set(state.id.inner().to_owned()),
+            ..IssueUpdateInput::default()
+        },
+    })))
 }
 
 /// Runs the hooks on a pending move. `None` when `--dry-run` printed it
@@ -219,8 +212,12 @@ pub(super) fn approve(
     crate::hook::prepare::<UpdateIssueState>(ctx, hook, update)
 }
 
-/// Sends the move the hooks approved.
-pub(super) async fn send(client: &LinearClient, write: Prepared<UpdateIssueState>) -> Result<()> {
+/// Sends the move the hooks approved, and returns the name of the status the
+/// issue is in now: a hook may have chosen another than the command did.
+pub(super) async fn send(
+    client: &LinearClient,
+    write: Prepared<UpdateIssueState>,
+) -> Result<String> {
     let identifier = write.variables().id.clone();
     let response = client.mutate(write).await;
     let response = match response {
@@ -232,7 +229,11 @@ pub(super) async fn send(client: &LinearClient, write: Prepared<UpdateIssueState
     if !response.issue_update.success {
         return Err(Error::new("Linear did not update the issue"));
     }
-    Ok(())
+    let issue = response
+        .issue_update
+        .issue
+        .ok_or_else(|| Error::new("Linear reported success but returned no issue"))?;
+    Ok(issue.state.name)
 }
 
 /// For `--dry-run` on an issue that keeps its status: says so on stderr,
@@ -290,11 +291,11 @@ pub(super) fn run_for(ctx: &Ctx, verb: Verb, identifier: String, hook: &HookArgs
             return no_change(ctx, verb, &issue.identifier, why, &state);
         }
         Plan::Settled { why, state } => Outcome::Unchanged { why, state },
-        Plan::Pending { update, to } => {
+        Plan::Pending(update) => {
             let Some(write) = approve(ctx, hook, *update)? else {
                 return Ok(());
             };
-            ctx.spin(true, send(client, write))?;
+            let to = ctx.spin(true, send(client, write))?;
             Outcome::Moved { to }
         }
     };

@@ -263,7 +263,7 @@ fn tier_hooks(
             }),
             Err(Failure::UnsupportedRewrite(unsupported)) => Outcome::Fails(Problem {
                 hint: format!(
-                    "Use `check` to accept or refuse them. A rewrite replaces the Markdown a write sends, so it can be on {}.",
+                    "Use `check` to accept or refuse them. A rewrite can be on {}.",
                     quoted_ops(Op::ALL.into_iter().filter(|op| op.rewritable()))
                 ),
                 ..invalid(

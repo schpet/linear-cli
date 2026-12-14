@@ -79,12 +79,13 @@ fn add(ctx: &Ctx, args: &IssueCommentAdd) -> Result<()> {
         uploaded.push(file.file.filename.clone());
         links.push(upload::markdown(&file));
     }
-    let write = write.comment.append_links(&links);
-    let comment = ctx.spin(true, comment_add::create(client, write))?;
+    let comment = write.comment.append_links(&links);
+    let comment = ctx.spin(true, comment_add::create(client, comment))?;
     ctx.print(comment_add::output(
         "issue",
         &identifier,
         args.reply_to.as_deref(),
+        write.moved,
         &comment,
     ))
 }

@@ -10,7 +10,7 @@ use crate::commands::upload::PreparedFile;
 use crate::commands::upload::{self, UploadedFile};
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
-use crate::graphql::operations::comment::{AddComment, AddCommentVariables};
+use crate::graphql::operations::comment::{AddComment, AddCommentVariables, CommentCreateInput};
 use crate::graphql::operations::upload::{
     AttachmentCreate, CreatedAttachment, FileUpload, GetIssueId, GetIssueIdVariables,
 };
@@ -50,8 +50,23 @@ fn attach_file(ctx: &Ctx, args: &IssueAttach) -> Result<()> {
                 None,
                 None,
             );
-            let pending = batch.add::<AddComment>(AddCommentVariables { input })?;
-            Some(pending.variables().input.body.clone())
+            let pending = batch.add::<AddComment>(AddCommentVariables {
+                input: input.clone(),
+            })?;
+            // The attachment carries the comment's text and nothing else.
+            let body = pending.variables().input.body.clone();
+            if pending.variables().input
+                != (CommentCreateInput {
+                    body: body.clone(),
+                    ..input
+                })
+            {
+                return Err(Error::new(
+                    "A hook changed more than the `body` of the comment, which is all that can be sent with an attachment",
+                )
+                .with_hint("Use `linear issue comment add --attach` to send a comment of its own."));
+            }
+            Some(body)
         }
     };
     let title = args

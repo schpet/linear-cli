@@ -208,6 +208,17 @@ pub fn build_input(
 pub struct CommentWrite {
     pub comment: Prepared<AddComment>,
     pub uploads: Vec<(PathBuf, PreparedFile, Prepared<FileUpload>)>,
+    /// Whether a hook put it on something other than the command named.
+    pub moved: bool,
+}
+
+/// `input` without what doesn't say where the comment goes.
+fn place(input: &CommentCreateInput) -> CommentCreateInput {
+    CommentCreateInput {
+        body: String::new(),
+        id: None,
+        ..input.clone()
+    }
 }
 
 /// Runs the hooks on the upload of each of `files`, then on `input`, the
@@ -232,9 +243,12 @@ pub fn prepare(
             let pending = batch.add::<FileUpload>(upload::variables(&file))?;
             uploads.push((path, file, pending));
         }
+        let named = place(&input);
         let comment = batch.add::<AddComment>(AddCommentVariables { input })?;
+        let moved = place(&comment.variables().input) != named;
         Ok(batch.finish()?.map(|approval| CommentWrite {
             comment: comment.approve(&approval),
+            moved,
             uploads: uploads
                 .into_iter()
                 .map(|(path, file, pending)| (path, file, pending.approve(&approval)))
@@ -272,13 +286,24 @@ pub async fn create(
     Ok(result.comment_create.comment)
 }
 
-/// The success lines, naming the target as the user gave it.
+/// The success lines, naming the target as the user gave it unless a hook
+/// `moved` the comment.
 pub fn output(
     noun: &str,
     original: &str,
     parent_id: Option<&str>,
+    moved: bool,
     comment: &CreatedComment,
 ) -> Vec<u8> {
+    if moved {
+        return super::outcome::done(
+            "Added",
+            "comment",
+            "where a hook put it",
+            Some(&comment.url),
+        )
+        .into_bytes();
+    }
     let what = if parent_id.is_some() {
         "reply to"
     } else {

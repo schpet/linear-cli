@@ -77,7 +77,15 @@ fn delete(ctx: &Ctx, args: &TeamDelete) -> Result<()> {
                     ..Default::default()
                 },
             };
-            moves.push((issue, batch.add::<MoveIssueToTeam>(variables)?));
+            let pending = batch.add::<MoveIssueToTeam>(variables)?;
+            // An issue that stays would be deleted with the team.
+            if pending.variables().input.team_id != Edit::Set(target.id.clone()) {
+                return Err(Error::new(format!(
+                    "A hook changed the `teamId` that moves {} to {}, so team {} can't be deleted",
+                    issue.identifier, target.key, team.key
+                )));
+            }
+            moves.push((issue, pending));
         }
     }
     let delete = batch.add::<DeleteTeam>(IdVariables {

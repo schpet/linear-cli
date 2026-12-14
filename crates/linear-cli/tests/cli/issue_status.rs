@@ -31,8 +31,9 @@ fn workflow() -> Value {
     ]))
 }
 
-fn moved() -> Value {
-    json!({ "issueUpdate": { "success": true } })
+/// The reply to a move that leaves the issue in status `name`.
+fn moved(name: &str) -> Value {
+    json!({ "issueUpdate": { "success": true, "issue": { "state": { "name": name } } } })
 }
 
 /// A sandbox where git and jj record their calls and fail, in a directory
@@ -60,7 +61,7 @@ fn start_moves_the_issue_to_the_first_started_status_and_leaves_the_repository_a
     let api = MockLinear::start();
     api.on("GetIssueTransitionDetails", issue("Todo", "unstarted"))
         .on("GetWorkflowStates", workflow())
-        .on("UpdateIssueState", moved());
+        .on("UpdateIssueState", moved("In Progress"));
     let cli = repo(&api);
     let run = cli.run(&["issue", "start", "ENG-7"]);
     run.success();
@@ -78,7 +79,7 @@ fn start_works_outside_a_repository_and_uses_the_issue_team() {
     let api = MockLinear::start();
     api.on("GetIssueTransitionDetails", issue("Backlog", "backlog"))
         .on("GetWorkflowStates", workflow())
-        .on("UpdateIssueState", moved());
+        .on("UpdateIssueState", moved("In Progress"));
     Cli::for_api(&api)
         .env("LINEAR_TEAM_ID", "OPS")
         .run(&["issue", "start", "https://linear.app/acme/issue/ENG-7/x"])
@@ -152,7 +153,7 @@ fn complete_and_cancel_move_the_issue_to_the_only_status_of_their_type() {
         let api = MockLinear::start();
         api.on("GetIssueTransitionDetails", issue("In Review", "started"))
             .on("GetWorkflowStates", workflow())
-            .on("UpdateIssueState", moved());
+            .on("UpdateIssueState", moved(name));
         let cli = repo(&api);
         let run = cli.run(&["issue", verb, "ENG-7"]);
         run.success();
@@ -178,7 +179,7 @@ fn complete_and_cancel_leave_an_issue_already_there_and_move_one_closed_the_othe
     let api = MockLinear::start();
     api.on("GetIssueTransitionDetails", issue("Done", "completed"))
         .on("GetWorkflowStates", workflow())
-        .on("UpdateIssueState", moved());
+        .on("UpdateIssueState", moved("Canceled"));
     Cli::for_api(&api)
         .run(&["issue", "cancel", "ENG-7"])
         .success()
@@ -231,7 +232,7 @@ fn a_refused_update_and_an_unknown_status_type_are_errors() {
         .on("GetWorkflowStates", workflow())
         .on(
             "UpdateIssueState",
-            json!({ "issueUpdate": { "success": false } }),
+            json!({ "issueUpdate": { "success": false, "issue": null } }),
         );
     Cli::for_api(&api)
         .run(&["issue", "start", "ENG-7"])
@@ -280,7 +281,7 @@ fn a_status_verb_takes_the_issue_from_at_git_only_when_asked() {
     let api = MockLinear::start();
     api.on("GetIssueTransitionDetails", issue("In Progress", "started"))
         .on("GetWorkflowStates", workflow())
-        .on("UpdateIssueState", moved());
+        .on("UpdateIssueState", moved("In Progress"));
     let cli = repo(&api);
     let run = cli.run(&["issue", "complete", "@git"]);
     run.success()
@@ -380,7 +381,7 @@ fn start_complete_and_cancel_propose_only_a_state_update_to_the_hooks() {
         // Approved, it sends exactly the write the hook saw.
         api.on("GetIssueTransitionDetails", issue(from, from_type))
             .on("GetWorkflowStates", workflow())
-            .on("UpdateIssueState", moved());
+            .on("UpdateIssueState", moved(name));
         cli.run(&["issue", verb, "ENG-7"])
             .success()
             .stdout_has(&format!("✓ Moved issue ENG-7 to {name}"));
@@ -415,7 +416,7 @@ fn a_refused_status_move_sends_nothing_and_skip_hook_lets_it_through() {
     );
     api.on("GetIssueTransitionDetails", issue("Todo", "unstarted"))
         .on("GetWorkflowStates", workflow())
-        .on("UpdateIssueState", moved());
+        .on("UpdateIssueState", moved("In Progress"));
     cli.run(&["issue", "start", "ENG-7", "--skip-hook", "gate"])
         .success()
         .stderr_has("Skipping hook gate");
@@ -453,4 +454,27 @@ fn a_settled_status_move_runs_no_hook_and_a_dry_run_says_no_change() {
     assert_eq!(run.stdout, "");
     assert!(!cli.path("home/ran").exists());
     assert_eq!(api.operations(), ["GetIssueTransitionDetails"; 3]);
+}
+
+/// A hook may pick another status than the first of its type; the command
+/// names the one the issue is in now.
+#[test]
+fn start_names_the_status_a_hook_moved_the_issue_to() {
+    let api = MockLinear::start();
+    api.on("GetIssueTransitionDetails", issue("Todo", "unstarted"))
+        .on("GetWorkflowStates", workflow())
+        .on("UpdateIssueState", moved("In Review"));
+    let run = Cli::for_api(&api)
+        .file(
+            "home/.config/linear/linear.toml",
+            "[hooks.review]\non = [\"issue.update\"]\nrewrite = \"~/review/run\"\n",
+        )
+        .script("home/review/run", "sed s/state-progress/state-review/")
+        .run(&["issue", "start", "ENG-7"]);
+    run.success();
+    assert_eq!(run.stdout, "✓ Moved issue ENG-7 to In Review\n");
+    assert_eq!(
+        api.variables("UpdateIssueState")["input"],
+        json!({ "stateId": "state-review" })
+    );
 }

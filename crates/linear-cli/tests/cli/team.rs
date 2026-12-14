@@ -566,6 +566,31 @@ fn delete_keeps_the_team_when_some_issues_fail_to_move() {
     assert!(!api.operations().contains(&"DeleteTeam".to_owned()));
 }
 
+/// An issue a hook keeps in the team would be deleted with it.
+#[test]
+fn delete_moves_nothing_when_a_hook_changes_where_an_issue_goes() {
+    for team in ["\"t-src\"", "null"] {
+        let api = MockLinear::start();
+        api.on("ResolveTeam", resolved("t-src", "SRC", "Source"))
+            .on("ResolveTeam", resolved("t-dest", "DEST", "Destination"))
+            .on(
+                "GetTeamIssuesForMove",
+                issue_page(&["SRC-1", "SRC-2"], Value::Null, false),
+            );
+        Cli::for_api(&api)
+            .file(
+                "home/.config/linear/linear.toml",
+                "[hooks.stay]\non = [\"issue.update\"]\nrewrite = \"~/stay/run\"\n",
+            )
+            .script("home/stay/run", &format!("sed 's/\"t-dest\"/{team}/'"))
+            .run(&["team", "delete", "SRC", "--yes", "--move-issues", "DEST"])
+            .failure()
+            .stderr_has("A hook changed the `teamId` that moves SRC-1 to DEST");
+        assert!(move_variables(&api).is_empty());
+        assert!(!api.operations().contains(&"DeleteTeam".to_owned()));
+    }
+}
+
 #[test]
 fn delete_exits_5_when_linear_is_unavailable_for_a_move() {
     let api = MockLinear::start();

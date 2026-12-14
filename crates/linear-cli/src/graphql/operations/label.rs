@@ -81,7 +81,10 @@ pub struct CreateIssueLabelVariables {
     pub input: IssueLabelCreateInput,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq, Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "IssueLabelCreateInput")]
 #[schemars(
     rename_all = "camelCase",

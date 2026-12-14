@@ -231,13 +231,12 @@ fn each_op_branch_is_open_and_lists_the_envelope_in_wire_order() {
         assert_eq!(properties["v"]["const"], 1, "{op}");
         assert_eq!(properties["op"]["const"], op.name());
         let description = branch["description"].as_str().expect("a description");
-        match markdown_field(op) {
-            Some(field) => assert!(
-                description.contains(&format!("A rewrite can change `input.{field}`")),
-                "{op}: {description}"
-            ),
-            None => assert!(description.contains("Check only"), "{op}: {description}"),
-        }
+        let expected = if rewritable(op) {
+            "Can be rewritten."
+        } else {
+            "Check only."
+        };
+        assert!(description.starts_with(expected), "{op}: {description}");
     }
 }
 
@@ -276,31 +275,29 @@ fn the_schema_is_open_and_has_no_enums() {
     walk("#", &schema());
 }
 
+/// What is created or updated can be rewritten. Links, files and removals
+/// hold nothing but what they are on.
 #[test]
-fn rewrites_change_the_fields_linear_documents_as_markdown() {
-    let rewritable = Op::ALL
+fn creates_and_updates_can_be_rewritten_and_links_only_checked() {
+    let check_only = Op::ALL
         .into_iter()
-        .filter_map(|op| markdown_field(op).map(|field| (op, field)))
+        .filter(|&op| !rewritable(op))
+        .filter(|op| op.name().ends_with(".create") || op.name().ends_with(".update"))
         .collect::<Vec<_>>();
     assert_eq!(
-        rewritable,
+        check_only,
         [
-            (Op::IssueCreate, "description"),
-            (Op::IssueUpdate, "description"),
-            (Op::CommentCreate, "body"),
-            (Op::CommentUpdate, "body"),
-            (Op::DocumentCreate, "content"),
-            (Op::DocumentUpdate, "content"),
-            (Op::ProjectCreate, "content"),
-            (Op::ProjectUpdate, "content"),
-            (Op::ProjectUpdateCreate, "body"),
-            (Op::ProjectUpdateUpdate, "body"),
-            (Op::MilestoneCreate, "description"),
-            (Op::MilestoneUpdate, "description"),
-            (Op::InitiativeUpdateCreate, "body"),
-            (Op::InitiativeUpdateUpdate, "body"),
+            Op::IssueRelationCreate,
+            Op::AttachmentCreate,
+            Op::InitiativeProjectCreate
         ]
     );
+    for op in Op::ALL.into_iter().filter(|&op| rewritable(op)) {
+        assert!(
+            op.name().ends_with(".create") || op.name().ends_with(".update"),
+            "{op}"
+        );
+    }
 }
 
 /// `written` after a rewrite that edits the write it read with `change`.
@@ -314,85 +311,145 @@ fn rewritten<M: Covered>(
     rewrite::<M>(written, &read, printed.to_string().as_bytes())
 }
 
-/// Every field a write can send survives a rewrite, printed back or not.
+/// Every field a write can send survives a rewrite, printed back or left out.
 #[test]
-fn a_rewrite_changes_only_the_text() {
-    for fill in [Fill::Set, Fill::Clear, Fill::Minimal] {
-        let mut written = create(fill);
-        written.input.description = Edit::Set("Steps.".to_owned());
-        let mut expected = written.clone();
-        expected.input.description = Edit::Set("    code\n- item".to_owned());
-        let expected = serde_json::to_value(&expected).expect("encodes");
-        let text = "\u{feff}    code\n- item\n\n";
-        for result in [
-            rewritten::<CreateIssue>(&written, |write| {
-                write["input"]["description"] = json!(text);
-            }),
-            rewritten::<CreateIssue>(&written, |write| {
-                *write = json!({ "input": { "description": text } });
-            }),
-        ] {
-            let result = result.expect("a changed description");
-            assert_eq!(serde_json::to_value(&result).expect("encodes"), expected);
+fn a_rewrite_keeps_every_field_it_does_not_change() {
+    fn keeps<M: Covered>(fixture: fn(Fill) -> M::Variables) {
+        for fill in [Fill::Set, Fill::Clear, Fill::Minimal] {
+            let written = fixture(fill);
+            let sent = input::<M>(&written);
+            for result in [
+                rewritten::<M>(&written, |_| {}),
+                rewritten::<M>(&written, |write| *write = json!({ "input": {} })),
+            ] {
+                let result = result.unwrap_or_else(|error| panic!("{}: {error}", M::OP));
+                assert_eq!(input::<M>(&result), sent, "{}", M::OP);
+            }
         }
+    }
+    keeps::<CreateIssue>(create);
+    keeps::<UpdateIssue>(update);
+    keeps::<AddComment>(comment);
+}
+
+/// A rewrite changes, adds and removes values, on an update leaving alone,
+/// clearing and setting each as the flags of `issue update` do.
+#[test]
+fn a_rewrite_changes_adds_and_removes_values() {
+    let mut written = update(Fill::Minimal);
+    written.input.title = Edit::Set("Crash".to_owned());
+    let result = rewritten::<UpdateIssue>(&written, |write| {
+        write["input"] = json!({
+            "title": "editor: crash \n",
+            "priority": 2,
+            "dueDate": "2026-12-24",
+            "estimate": null,
+            "labelIds": ["a", "b"],
+        });
+    })
+    .expect("valid fields");
+    let mut expected = written.input.clone();
+    // Sent as it was printed, whitespace included.
+    expected.title = Edit::Set("editor: crash \n".to_owned());
+    expected.priority = Edit::Set(2);
+    expected.due_date = Edit::Set("2026-12-24".parse::<NaiveDate>().expect("a date").into());
+    expected.estimate = Edit::Clear;
+    expected.label_ids = Some(vec!["a".to_owned(), "b".to_owned()]);
+    assert_eq!(result.input, expected);
+    assert_eq!(result.id, written.id);
+
+    let mut written = comment(Fill::Set);
+    written.input.parent_id = Some("parent".to_owned());
+    let result =
+        rewritten::<AddComment>(&written, |write| write["input"]["parentId"] = json!(null))
+            .expect("null removes a value");
+    assert_eq!(result.input.parent_id, None);
+}
+
+/// A null an update can't send is refused, not dropped: the field would keep
+/// its value with nothing said.
+#[test]
+fn a_null_an_update_cannot_send_is_an_error() {
+    let Err(error) = rewritten::<UpdateIssue>(&update(Fill::Minimal), |write| {
+        write["input"]["labelIds"] = json!(null);
+    }) else {
+        panic!("labels are replaced, not cleared")
+    };
+    assert!(
+        error.starts_with("printed null for `input.labelIds`, which this update can't clear"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_rewrite_that_prints_an_invalid_input_is_told_which_key() {
+    for (key, value, message) in [
+        (
+            "priorty",
+            json!(1),
+            "invalid `input.priorty`: unknown field",
+        ),
+        (
+            "priority",
+            json!("high"),
+            "invalid `input.priority`: invalid type",
+        ),
+        (
+            "dueDate",
+            json!("soon"),
+            "invalid `input.dueDate`: invalid TimelessDate",
+        ),
+        (
+            "labelIds",
+            json!([1]),
+            "invalid `input.labelIds`: invalid type",
+        ),
+        (
+            "teamId",
+            json!(null),
+            "invalid `input.teamId`: invalid type: null",
+        ),
+    ] {
+        let Err(error) = rewritten::<CreateIssue>(&create(Fill::Set), |write| {
+            write["input"][key] = value;
+        }) else {
+            panic!("{key} is invalid")
+        };
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+/// What the write is, and what it is on, stay as they are.
+#[test]
+fn a_rewrite_can_change_nothing_but_the_input() {
+    for (key, value) in [
+        ("v", json!(2)),
+        ("op", json!("issue.create")),
+        ("workspace", json!("other")),
+        ("id", json!("ENG-2")),
+        ("body", json!("x")),
+    ] {
+        let Err(error) = rewritten::<UpdateIssue>(&update(Fill::Set), |write| {
+            write[key] = value;
+        }) else {
+            panic!("{key} can't change")
+        };
+        assert_eq!(
+            error,
+            format!("changed `{key}`; a rewrite can only change `input`")
+        );
     }
 }
 
 /// A hook that reads numbers as floats prints `3` back as `3.0`.
 #[test]
-fn a_rewrite_may_print_a_number_another_way_but_not_change_it() {
+fn a_rewrite_may_print_an_unchanged_number_another_way() {
     let mut written = create(Fill::Set);
     written.input.estimate = Edit::Set(3);
-    let print = |estimate: Value| {
-        rewritten::<CreateIssue>(&written, |write| write["input"]["estimate"] = estimate)
-    };
-    assert!(print(json!(3.0)).is_ok());
-    for changed in [json!(3.5), json!("3"), json!(null)] {
-        let Err(error) = print(changed) else {
-            panic!("a changed estimate")
-        };
-        assert!(error.contains("changed `input.estimate`"), "{error}");
-    }
-}
-
-/// An omitted text is Linear's to fill or keep, and a cleared one is the
-/// caller's choice: a rewrite can print them back but not set them.
-#[test]
-fn a_rewrite_cannot_add_text_the_write_does_not_send() {
-    for description in [Edit::Unchanged, Edit::Clear] {
-        let mut written = update(Fill::Set);
-        written.input.description = description.clone();
-        let same = rewritten::<UpdateIssue>(&written, |_| {}).expect("nothing changed");
-        assert_eq!(same.input.description, description);
-        let Err(error) = rewritten::<UpdateIssue>(&written, |write| {
-            write["input"]["description"] = json!("Credit.");
-        }) else {
-            panic!("nothing to replace")
-        };
-        assert!(
-            error.contains("this issue.update sends no text there"),
-            "{error}"
-        );
-    }
-}
-
-/// Blank includes U+FEFF, which Rust doesn't count as whitespace. Text that
-/// was already blank, such as the body of a comment with only attachments,
-/// can be printed back.
-#[test]
-fn a_rewrite_cannot_blank_the_text() {
-    let mut written = comment(Fill::Minimal);
-    for blank in [" \n\t", " \u{feff}", "\u{85}", "\u{feff}\u{2003}"] {
-        written.input.body = "Hi".to_owned();
-        let Err(error) = rewritten::<AddComment>(&written, |write| {
-            write["input"]["body"] = json!(blank);
-        }) else {
-            panic!("blank")
-        };
-        assert_eq!(error, "left `input.body` blank", "{blank:?}");
-        written.input.body = String::new();
-        rewritten::<AddComment>(&written, |_| {}).expect("already empty");
-    }
+    let result =
+        rewritten::<CreateIssue>(&written, |write| write["input"]["estimate"] = json!(3.0))
+            .expect("the same number");
+    assert_eq!(result.input, written.input);
 }
 
 #[test]

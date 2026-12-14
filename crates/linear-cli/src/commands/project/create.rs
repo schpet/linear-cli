@@ -172,7 +172,11 @@ fn create(ctx: &Ctx, args: &ProjectCreate) -> Result<()> {
     let mut batch = Batch::new(ctx, &args.hook)?;
     let create = batch.add::<CreateProject>(CreateProjectVariables { input })?;
     let link = match link {
-        Some((original, initiative_id, project_id)) => {
+        Some((original, initiative_id, _)) => {
+            // The ID the project's hooks left it with.
+            let project_id = create.variables().input.id.clone().ok_or_else(|| {
+                Error::new("A hook removed the new project's `id`, which its initiative link needs")
+            })?;
             let variables = AddVariables {
                 input: InitiativeToProjectCreateInput {
                     initiative_id,

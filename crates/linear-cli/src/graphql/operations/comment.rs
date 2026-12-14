@@ -17,7 +17,10 @@ pub struct AddCommentVariables {
 
 /// Absent optional keys are omitted. Callers construct this only through `comment_add::build_input`, which
 /// sets exactly one target field.
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq, Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "CommentCreateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -161,7 +164,10 @@ pub struct ExistingComment {
     pub body: Option<String>,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq, Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "CommentUpdateInput")]
 #[schemars(
     rename_all = "camelCase",

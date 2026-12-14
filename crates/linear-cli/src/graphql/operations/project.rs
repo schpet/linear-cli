@@ -449,7 +449,17 @@ pub struct PickerTeams {
     pub page_info: PageInfo,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject,
+    schemars::JsonSchema,
+    serde::Deserialize,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "ProjectCreateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -501,7 +511,17 @@ pub struct ProjectCreateInput {
     pub template_id: Option<String>,
 }
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(
+    cynic::InputObject,
+    schemars::JsonSchema,
+    serde::Deserialize,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "ProjectUpdateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -510,24 +530,31 @@ pub struct ProjectCreateInput {
 pub struct ProjectUpdateInput {
     #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
     pub name: Edit<String>,
     #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
     pub description: Edit<String>,
     #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
     pub content: Edit<String>,
     #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
     pub status_id: Edit<String>,
     #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
     pub lead_id: Edit<String>,
     #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
     pub start_date: Edit<TimelessDate>,
     #[schemars(skip_serializing_if = "Edit::is_unchanged")]
     #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
     pub target_date: Edit<TimelessDate>,
     #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]

@@ -68,10 +68,7 @@ impl Prepare<'_> {
 /// What starting the issue will do, once the hooks approve it.
 enum Approved {
     Settled(Outcome),
-    Pending {
-        write: Box<crate::hook::Prepared<crate::graphql::operations::issue::UpdateIssueState>>,
-        to: String,
-    },
+    Pending(Box<crate::hook::Prepared<crate::graphql::operations::issue::UpdateIssueState>>),
 }
 
 /// Switches the working copy to the issue (a git branch or a jj change), then
@@ -93,11 +90,8 @@ fn work_on(ctx: &Ctx, identifier: String, prepare: Prepare<'_>, hook: &HookArgs)
             return transition::no_change(ctx, Verb::Start, &issue.identifier, why, &state);
         }
         Plan::Settled { why, state } => Approved::Settled(Outcome::Unchanged { why, state }),
-        Plan::Pending { update, to } => match transition::approve(ctx, hook, *update)? {
-            Some(write) => Approved::Pending {
-                write: Box::new(write),
-                to,
-            },
+        Plan::Pending(update) => match transition::approve(ctx, hook, *update)? {
+            Some(write) => Approved::Pending(Box::new(write)),
             None => return Ok(()),
         },
     };
@@ -128,8 +122,9 @@ fn work_on(ctx: &Ctx, identifier: String, prepare: Prepare<'_>, hook: &HookArgs)
     }
     let outcome = match approved {
         Approved::Settled(outcome) => outcome,
-        Approved::Pending { write, to } => {
-            ctx.spin(true, transition::send(client, *write))
+        Approved::Pending(write) => {
+            let to = ctx
+                .spin(true, transition::send(client, *write))
                 .map_err(|error| prepared(error, prepare.kind(), &issue.identifier))?;
             Outcome::Moved { to }
         }

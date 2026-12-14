@@ -127,7 +127,8 @@ pub enum ProjectHealthInput {
 
 crate::graphql::scalars::open_enum_schema!(ProjectHealthInput, "`onTrack`, `atRisk`, `offTrack`");
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
+#[derive(cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "ProjectUpdateCreateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -197,7 +198,8 @@ crate::graphql::scalars::open_enum_schema!(
     "`onTrack`, `atRisk`, `offTrack`"
 );
 
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
+#[derive(cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "InitiativeUpdateCreateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -252,7 +254,8 @@ pub struct InitiativeParent {
 
 /// The fields an edit of a project status update changes; an omitted one is
 /// left as it is.
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
+#[derive(cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "ProjectUpdateUpdateInput")]
 #[schemars(
     rename_all = "camelCase",
@@ -286,7 +289,8 @@ pub struct UpdateProjectUpdate {
 
 /// The fields an edit of an initiative status update changes; an omitted
 /// one is left as it is.
-#[derive(cynic::InputObject, schemars::JsonSchema, Clone, Debug)]
+#[derive(cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cynic(schema = "linear", graphql_type = "InitiativeUpdateUpdateInput")]
 #[schemars(
     rename_all = "camelCase",

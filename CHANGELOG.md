@@ -2,11 +2,9 @@
 
 ## [Unreleased]
 
-## [4.2.1] - 2026-12-14
-
 ### Added
 
-- Hooks let you validate the writes `linear` sends to Linear, and modify their text, with your own scripts. Every write command takes `--dry-run` to preview them. See [docs/hooks.md](https://github.com/schpet/linear-cli/blob/main/docs/hooks.md) ([#321](https://github.com/schpet/linear-cli/issues/321))
+- Hooks let you validate the writes `linear` sends to Linear, and modify them, with your own scripts. Every write command takes `--dry-run` to preview them. See [docs/hooks.md](https://github.com/schpet/linear-cli/blob/main/docs/hooks.md) ([#321](https://github.com/schpet/linear-cli/issues/321))
 - `issue history` shows an issue's changes and comments as a timeline
 - `project-update update` and `initiative-update update` edit a status update's text or health
 - Nix users can follow the `stable` branch for stable releases, or `alpha` to get prereleases too. See the [nix install examples](https://github.com/schpet/linear-cli#nix) ([#332](https://github.com/schpet/linear-cli/issues/332))
@@ -14,7 +12,7 @@
 
 ### Changed
 
-- Rewrite hooks written for a 4.2.0 alpha must now print back the whole write they read, with its text changed, instead of only the text
+- Rewrite hooks written for a 4.2.0 alpha must now print back the whole write they read, with its `input` changed, instead of only the text. They can change any field, and the text is sent as printed
 - Commands that take a comment or milestone ID exit 2 instead of 1 when it is not a UUID
 
 ### Fixed
@@ -988,8 +986,7 @@ Every `--json` output follows one rule. Lists are a JSON array of entities, with
 - adds a -t, --title flag to the `issue pr` command, allowing you to provide a PR title that is different than linear's issue title
 - allows linear issue identifiers to be passed in as arguments to the issue commands as an alternative to parsing the branch name, e.g. `linear issue show ABC-123`
 
-[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.2.1...HEAD
-[4.2.1]: https://github.com/schpet/linear-cli/compare/v4.1.0...v4.2.1
+[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.1.0...HEAD
 [4.1.0]: https://github.com/schpet/linear-cli/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/schpet/linear-cli/compare/v3.1.0...v4.0.0
 [4.0.0-alpha.5]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.4...v4.0.0-alpha.5
