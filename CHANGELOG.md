@@ -2,27 +2,23 @@
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-14
+
 ### Added
 
-- Nix users can follow releases from the `stable` branch, which moves to each stable release once it is published, or the `alpha` branch, which also moves to each prerelease: `nix profile install github:schpet/linear-cli/stable`, or `github:schpet/linear-cli/stable` as a flake input, then `nix flake update` ([#332](https://github.com/schpet/linear-cli/issues/332))
-- `issue history` shows an issue's timeline, oldest first: its creation, every change Linear recorded (status, assignee, priority, labels, project, cycle, parent, relations, attachments, description edits and more) and every comment, each with who made it and links to comments, related issues, projects and people. `--json` prints the issue with its raw `history` records and `comments`. The `issue_history` templates lay it out, and with experimental templates you can override the layout, each event, each change's wording, or how people are named
-- templates in issue views and history can use `link_or_text(url, text)` and the `datetime(style)` filter; every template can use `excerpt([max])` to shorten Markdown to one line
-- Pre-write hooks: programs you declare under `[hooks.<id>]` that run before `linear` creates or updates an issue (including `issue start`, `complete`, `cancel`, `git start` and `jj start`) or adds a comment (including `issue attach --comment`). A check can refuse the write with a message saying how to fix it (the command exits 6), and a rewrite can replace a comment's body or a new issue's description, for example to credit the agent that wrote it. Project hooks run once you approve them with `linear hook trust <id>`. Covered commands take `--dry-run` to preview the write and `--skip-hook <id>`. Text you typed in the editor or the `-i` wizard is saved to a file when a hook refuses it. See [docs/hooks.md](docs/hooks.md) ([#321](https://github.com/schpet/linear-cli/issues/321))
-- `project-update update` and `initiative-update update` edit a status update's text, health or both, by the ID `list --json` prints. Only what you pass changes, and with no flags on a terminal the current text opens in your editor
-- `hook schema` prints the JSON Schema of what a pre-write hook reads on stdin and, under `#/$defs/CommentRewrite` and `#/$defs/IssueCreateRewrite`, what a rewrite prints; [docs/hook.schema.json](docs/hook.schema.json) is the same schema, for scripts to import
-- Pre-write hooks run on every write `linear` sends to Linear, not only issues and comments: documents, projects, milestones, status updates, initiatives and their project links, labels, teams, relations, links, attachments, uploads, and every archive, delete, resolve and comment edit, each as its own operation named `<thing>.<change>` (see the table in [docs/hooks.md](docs/hooks.md#operations)). Every write command takes `--dry-run` and `--skip-hook`. A rewrite can replace the Markdown any write sends, on creates and updates alike: an issue's or milestone's description, a comment's or status update's body, a document's or project's content. Only `linear api` sends writes without hooks. A status update, comment edit or document text typed in the editor is saved to a file when a hook refuses it, as a new comment is
+- Hooks let you validate the writes `linear` sends to Linear, and modify their text, with your own scripts. Every write command takes `--dry-run` to preview them. See [docs/hooks.md](https://github.com/schpet/linear-cli/blob/main/docs/hooks.md) ([#321](https://github.com/schpet/linear-cli/issues/321))
+- `issue history` shows an issue's changes and comments as a timeline
+- `project-update update` and `initiative-update update` edit a status update's text or health
+- Nix users can follow the `stable` branch for stable releases, or `alpha` to get prereleases too. See the [nix install examples](https://github.com/schpet/linear-cli#nix) ([#332](https://github.com/schpet/linear-cli/issues/332))
+- Templates can use `link_or_text`, `datetime` and `excerpt`. See [docs/templating.md](https://github.com/schpet/linear-cli/blob/main/docs/templating.md)
 
 ### Changed
 
-- A command that sends several writes runs the hooks on all of them before it sends any, so a refusal leaves everything as it was: deleting several issues sends nothing when a hook refuses the last, `project create --initiative` checks the project's initiative links before it creates the project, and `team delete --move-issues` checks every move and the deletion first. With `--dry-run`, such a command prints one JSON object per write, in the order it would send them, and no command asks for confirmation
-- `issue attach --comment` proposes its comment as `comment.create`, as before, and then the attachment as `attachment.create` carrying the comment as `commentBody`; `issue attach` and `issue comment add --attach` propose each file as `file.upload` before the comment, and no longer upload a file that changed after its hooks ran. `issue attach` takes `--dry-run` and `--skip-hook` without `--comment`
-- `issue comment update`, `delete`, `resolve` and `unresolve`, `--reply-to` on every `comment add`, and `milestone update` and `delete` refuse a comment or milestone ID that is not a UUID as a usage error (exit status 2) before anything else runs, a pasted URL included, which exited 1 before
-- A rewrite on an operation that can only be checked is reported with the operations it can be on, in place of "a rewrite can only be on `comment.create` and `issue.create`". A rewrite that prints text the write doesn't send names the field: "printed `body`, but this project-update.update sends none"
-- A rewrite hook can run on `issue.create` and replace a description the command sends, so one hook can credit an agent on its comments and on the issues it creates. A new issue without a description keeps its template: the rewrite can't add one. 4.2.0-alpha.1 treats a rewrite on `issue.create` as a broken hook, so upgrade before adding the operation to a rewrite's `on`
+- Commands that take a comment or milestone ID exit 2 instead of 1 when it is not a UUID
 
 ### Fixed
 
-- `issue comment add --attach` escapes each file's name and encodes its URL in the link it adds, so a file name can no longer add other Markdown to the comment
+- `issue comment add --attach` escapes file names in the link it adds, so one can't add other Markdown to the comment
 
 ## [4.2.0-alpha.3] - 2026-12-11
 
@@ -991,7 +987,8 @@ Every `--json` output follows one rule. Lists are a JSON array of entities, with
 - adds a -t, --title flag to the `issue pr` command, allowing you to provide a PR title that is different than linear's issue title
 - allows linear issue identifiers to be passed in as arguments to the issue commands as an alternative to parsing the branch name, e.g. `linear issue show ABC-123`
 
-[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/schpet/linear-cli/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/schpet/linear-cli/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/schpet/linear-cli/compare/v3.1.0...v4.0.0
 [4.0.0-alpha.5]: https://github.com/schpet/linear-cli/compare/v4.0.0-alpha.4...v4.0.0-alpha.5
