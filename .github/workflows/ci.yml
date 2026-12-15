@@ -23,9 +23,9 @@ jobs:
         include:
           - os: ubuntu-latest
             optional: false
-          # Keep native Apple silicon coverage on a supported explicit image.
-          # macos-latest (26) has repeatedly timed out waiting for capacity.
-          - os: macos-15
+          # The image releases build both Mac binaries on. Apple silicon
+          # runners have repeatedly timed out waiting for capacity.
+          - os: macos-15-intel
             optional: false
           - os: windows-latest
             optional: true
