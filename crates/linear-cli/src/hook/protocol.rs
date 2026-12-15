@@ -38,6 +38,7 @@ use crate::graphql::operations::issue::{
 };
 use crate::graphql::operations::label::{
     CreateIssueLabel, CreateIssueLabelVariables, DeleteIssueLabel, IssueLabelCreateInput,
+    IssueLabelUpdateInput, UpdateIssueLabel, UpdateIssueLabelVariables,
 };
 use crate::graphql::operations::milestone::{
     CreateProjectMilestone, CreateProjectMilestoneVariables, DeleteProjectMilestone,
@@ -201,6 +202,7 @@ covered_by_id!(RemoveProjectFromInitiative => InitiativeProjectDelete, IdVariabl
 covered!(CreateInitiativeUpdate => InitiativeUpdateCreate, InitiativeVariables);
 covered!(UpdateInitiativeUpdate => InitiativeUpdateUpdate, InitiativeEditVariables, id);
 covered!(CreateIssueLabel => LabelCreate, CreateIssueLabelVariables);
+covered!(UpdateIssueLabel => LabelUpdate, UpdateIssueLabelVariables, id);
 covered_by_id!(DeleteIssueLabel => LabelDelete, IdVariables);
 covered!(CreateTeam => TeamCreate, CreateTeamVariables);
 covered_by_id!(DeleteTeam => TeamDelete, IdVariables);
@@ -518,6 +520,13 @@ writes! {
         /// The label to create
         input: IssueLabelCreateInput,
     }
+    /// Can be rewritten.
+    LabelUpdate = "label.update" {
+        /// The label's UUID
+        id: String,
+        /// The fields to change
+        input: IssueLabelUpdateInput,
+    }
     /// Check only.
     LabelDelete = "label.delete" {
         /// The label's UUID
@@ -735,6 +744,7 @@ pub fn rewritable(op: Op) -> bool {
         Op::InitiativeUpdateCreate => bound::<CreateInitiativeUpdate>(op),
         Op::InitiativeUpdateUpdate => bound::<UpdateInitiativeUpdate>(op),
         Op::LabelCreate => bound::<CreateIssueLabel>(op),
+        Op::LabelUpdate => bound::<UpdateIssueLabel>(op),
         Op::LabelDelete => bound::<DeleteIssueLabel>(op),
         Op::TeamCreate => bound::<CreateTeam>(op),
         Op::TeamDelete => bound::<DeleteTeam>(op),

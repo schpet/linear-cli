@@ -1403,10 +1403,8 @@ fn mine_json_conflicts_with_opening_the_list() {
 }
 
 fn label_nodes(team: Option<&str>) -> Value {
-    let team = team.map(|key| json!({ "key": key, "name": key }));
-    json!({ "issueLabels": { "nodes": [
-        { "id": "label-1", "name": "Bug", "color": "#ff0000", "team": team }
-    ] } })
+    let team = team.map_or(Value::Null, |key| json!({ "key": key, "name": key }));
+    crate::label::by_name(vec![crate::label::label("label-1", "Bug", team)])
 }
 
 #[test]
@@ -1470,9 +1468,9 @@ fn mine_sends_filters() {
 #[test]
 fn mine_and_query_reject_a_label_the_issues_cannot_have() {
     let api = MockLinear::start();
-    api.on("GetLabelByName", json!({ "issueLabels": { "nodes": [] } }))
+    api.on("GetLabelByName", crate::label::by_name(vec![]))
         .on("GetLabelByName", label_nodes(Some("OPS")))
-        .on("GetLabelByName", json!({ "issueLabels": { "nodes": [] } }));
+        .on("GetLabelByName", crate::label::by_name(vec![]));
     let cli = Cli::for_api(&api).env("LINEAR_TEAM_ID", "ENG");
     cli.run(&["issue", "mine", "--label", "nope"])
         .not_found()

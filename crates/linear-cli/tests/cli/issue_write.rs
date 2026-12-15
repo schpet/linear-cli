@@ -1415,7 +1415,7 @@ fn run_wizard_starting(api: &MockLinear, start: &str, last: &str) -> Run {
 #[test]
 fn the_create_wizard_offers_every_team_and_workspace_label() {
     let api = MockLinear::start();
-    let label = |id: &str, name: &str, team: Value| json!({ "id": id, "name": name, "description": null, "color": "#000000", "team": team });
+    use crate::label::{group, label};
     wizard_api(
         &api,
         &[
@@ -1424,7 +1424,10 @@ fn the_create_wizard_offers_every_team_and_workspace_label() {
                 "Bug",
                 json!({ "key": "ENG", "name": "Engineering" })
             )]),
-            json!([label("label-customer", "Customer", Value::Null)]),
+            json!([
+                group(Value::Null),
+                label("label-customer", "Customer", Value::Null)
+            ]),
         ],
     );
     api.on("CreateIssue", created("ENG-7"));

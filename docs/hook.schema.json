@@ -1239,6 +1239,42 @@
         },
         "op": {
           "type": "string",
+          "const": "label.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The label's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/IssueLabelUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Can be rewritten."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
           "const": "label.delete"
         },
         "workspace": {
@@ -2345,12 +2381,67 @@
             "string",
             "null"
           ]
+        },
+        "isGroup": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "groupType": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `singleSelect`, `multiSelect`, or a value Linear adds later"
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "name",
         "color"
       ]
+    },
+    "IssueLabelUpdateInput": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groupType": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `singleSelect`, `multiSelect`, or a value Linear adds later"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "TeamCreateInput": {
       "type": "object",

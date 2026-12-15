@@ -570,7 +570,6 @@ linear project create --name "Q1 Work" --team ENG --initiative "Q1 Goals"
 linear project update <ID> --add-team OPS --remove-team APP
 linear project update <ID> --add-label "Launch" --remove-label "Beta"
 linear project update <ID> --team ENG --team OPS          # replaces the whole set
-
 ```
 
 {% endblock %}'''
@@ -581,7 +580,6 @@ skill_initiative = '''
 linear initiative list
 linear initiative view <ID>
 linear initiative add-project <INITIATIVE> <PROJECT>
-
 ```
 
 {% endblock %}'''
@@ -589,8 +587,11 @@ linear initiative add-project <INITIATIVE> <PROJECT>
 skill_label = '''
 {% block content -%}
 ```bash
-linear label list --team ENG
-linear label create --name "Bug" --color "#EB5757"
+linear label list --team ENG --json        # isGroup, groupType and parent
+linear label create --name Platform --group --group-type multi  # default is single
+linear label create --name Android --parent Platform           # apply Android to issues
+linear label list --parent Platform         # for team groups use --team on both creates
+linear label update Android --clear-parent  # detach all children before deleting a group
 ```
 
 {% endblock %}'''

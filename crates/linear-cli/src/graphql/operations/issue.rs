@@ -882,7 +882,7 @@ pub struct LabelVariables {
     variables = "LabelVariables"
 )]
 pub struct GetIssueLabelIdByNameForTeam {
-    #[arguments(filter:{name:{eqIgnoreCase:$name},or:[{team:{key:{eq:$team_key}}},{team:{null:true}}]})]
+    #[arguments(filter:{isGroup:{eq:false},name:{eqIgnoreCase:$name},or:[{team:{key:{eq:$team_key}}},{team:{null:true}}]})]
     pub issue_labels: LookupLabelConnection,
 }
 
@@ -893,7 +893,7 @@ pub struct GetIssueLabelIdByNameForTeam {
     variables = "LabelVariables"
 )]
 pub struct GetIssueLabelIdOptionsByNameForTeam {
-    #[arguments(filter:{name:{containsIgnoreCase:$name},or:[{team:{key:{eq:$team_key}}},{team:{null:true}}]})]
+    #[arguments(filter:{isGroup:{eq:false},name:{containsIgnoreCase:$name},or:[{team:{key:{eq:$team_key}}},{team:{null:true}}]})]
     pub issue_labels: LookupLabelConnection,
 }
 
