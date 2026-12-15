@@ -35,9 +35,9 @@ github-build-setup = "../build-setup.yml"
 artifacts = ["THIRD_PARTY_LICENSES.md"]
 build = ["cargo", "xtask", "licenses"]
 
-# dist 0.31.0 builds aarch64-apple-darwin on macos-14, which GitHub retired
-# ("The configuration 'macos-14-arm64-us-default' is not supported"), failing
-# the v4.0.0-alpha.1 release. Use the supported macOS 15 Apple silicon image;
-# macos-latest (26) has repeatedly timed out waiting for runner capacity.
+# Apple silicon binaries are cross-compiled on an Intel Mac: GitHub's macos-15
+# and macos-latest Apple silicon runners have repeatedly timed out waiting for
+# capacity, which failed the v4.2.1 release, and dist's default, macos-14, is
+# retired. GitHub retires the macos-15 images, Intel ones too, in November 2027.
 [dist.github-custom-runners]
-aarch64-apple-darwin = "macos-15"
+aarch64-apple-darwin = "macos-15-intel"
