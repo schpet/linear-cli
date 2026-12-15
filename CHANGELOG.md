@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `label` manages issue label groups. Create one with `label create --group`, list its labels with `label list --parent`, and use `label update` to rename a group, change its selection mode or move labels. To prevent accidental deletion of child labels, `label delete` requires groups to be empty.
+
 ## [4.2.2] - 2026-12-14
 
 ### Added

@@ -95,6 +95,21 @@ fn update(fill: Fill) -> UpdateIssueVariables {
     }
 }
 
+fn label_update(fill: Fill) -> UpdateIssueLabelVariables {
+    use crate::graphql::operations::label::LabelGroupType;
+    let set = matches!(fill, Fill::Set);
+    UpdateIssueLabelVariables {
+        id: "label".to_owned(),
+        input: IssueLabelUpdateInput {
+            name: set.then(|| "Area".to_owned()),
+            color: set.then(|| "#abcdef".to_owned()),
+            group_type: set.then_some(LabelGroupType::MultiSelect),
+            description: edit(fill, "Product area".to_owned()),
+            parent_id: edit(fill, "group".to_owned()),
+        },
+    }
+}
+
 fn comment(fill: Fill) -> AddCommentVariables {
     let s = |value: &str| match fill {
         Fill::Set => Some(value.to_owned()),
@@ -187,6 +202,7 @@ fn matches_serialization<M: Covered>(name: &str, fixture: fn(Fill) -> M::Variabl
 fn input_schemas_match_what_the_cli_sends() {
     matches_serialization::<CreateIssue>("IssueCreateInput", create);
     matches_serialization::<UpdateIssue>("IssueUpdateInput", update);
+    matches_serialization::<UpdateIssueLabel>("IssueLabelUpdateInput", label_update);
     matches_serialization::<AddComment>("CommentCreateInput", comment);
 }
 
@@ -329,6 +345,7 @@ fn a_rewrite_keeps_every_field_it_does_not_change() {
     }
     keeps::<CreateIssue>(create);
     keeps::<UpdateIssue>(update);
+    keeps::<UpdateIssueLabel>(label_update);
     keeps::<AddComment>(comment);
 }
 

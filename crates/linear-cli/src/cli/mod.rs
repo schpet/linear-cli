@@ -162,7 +162,7 @@ pub enum RootCommand {
     /// Manage documents
     #[command(aliases = ["docs", "doc"])]
     Document(document::Document),
-    /// Manage issue labels
+    /// Manage issue labels and groups
     #[command(alias = "l")]
     Label(label::Label),
     /// Browse issue, project and document templates

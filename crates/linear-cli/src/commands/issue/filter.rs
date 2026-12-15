@@ -218,18 +218,16 @@ pub async fn check_labels(
     names: &[String],
     keys: Option<&[String]>,
 ) -> Result<(), Error> {
-    use crate::graphql::operations::common::NameVariables;
-    use crate::graphql::operations::label::GetLabelByName;
     for name in names {
-        let data: GetLabelByName = client.query(NameVariables { name: name.clone() }).await?;
-        let usable = data
-            .issue_labels
-            .nodes
-            .iter()
-            .any(|label| match (&label.team, keys) {
-                (None, _) | (Some(_), None) => true,
-                (Some(team), Some(keys)) => keys.contains(&team.key),
-            });
+        let labels = crate::commands::label::by_name(client, name).await?;
+        let usable =
+            labels
+                .iter()
+                .filter(|label| !label.is_group)
+                .any(|label| match (&label.team, keys) {
+                    (None, _) | (Some(_), None) => true,
+                    (Some(team), Some(keys)) => keys.contains(&team.key),
+                });
         if !usable {
             let list = match keys {
                 Some([key]) => format!("linear label list --team {key}"),

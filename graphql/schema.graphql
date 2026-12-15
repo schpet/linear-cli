@@ -14952,6 +14952,11 @@ type IssueLabel implements Node {
   """The label's description."""
   description: String
 
+  """
+  How labels in this group can be selected: singleSelect permits one child label per issue, while multiSelect permits several. Null for regular labels; a group without an explicit type behaves as singleSelect.
+  """
+  groupType: LabelGroupType
+
   """The unique identifier of the entity."""
   id: ID!
 
@@ -15087,6 +15092,11 @@ input IssueLabelCreateInput {
   description: String
 
   """
+  The selection mode of the label group. Defaults to singleSelect for groups and null for regular labels.
+  """
+  groupType: LabelGroupType
+
+  """
   The identifier in UUID v4 format. If none is provided, the backend will generate one.
   """
   id: String
@@ -15173,6 +15183,11 @@ input IssueLabelUpdateInput {
 
   """The description of the label."""
   description: String
+
+  """
+  The selection mode of the label group. Omit to keep the current value. Null resets groups to singleSelect. Regular labels always use null.
+  """
+  groupType: LabelGroupType
 
   """Whether the label is a group."""
   isGroup: Boolean
@@ -17140,6 +17155,14 @@ input LabelGroupSort {
 
   """The order for the individual sort"""
   order: PaginationSortOrder
+}
+
+"""
+The selection mode of a label group.
+"""
+enum LabelGroupType {
+  multiSelect
+  singleSelect
 }
 
 """

@@ -174,7 +174,7 @@ Every operation can be checked. A rewrite can change any field of `input` on a `
 | `initiative.create`, `initiative.update`, `initiative.archive`, `initiative.unarchive`, `initiative.delete` | the `initiative` commands of the same names, once per initiative |
 | `initiative-project.create`, `initiative-project.delete` | `initiative add-project`, `initiative remove-project`; `project create --initiative` and `project update`, once per link added or removed |
 | `initiative-update.create`, `initiative-update.update` | `initiative-update create`, `initiative-update update` |
-| `label.create`, `label.delete` | `label create`, `label delete` |
+| `label.create`, `label.update`, `label.delete` | `label create`, `label update`, `label delete` |
 | `team.create`, `team.delete` | `team create`, `team delete` |
 
 - A command proposes only the writes it will send. When it leaves something as it is, for example `issue start` on an issue that is already started, `initiative archive` on an archived initiative, or `project update` with the initiatives a project already has, there is no write, so no hook runs and none needs to be trusted; with `--dry-run` the command prints nothing on stdout and says so on stderr when it proposes nothing.

@@ -1,13 +1,13 @@
 //! `label create`: a workspace or team label, from flags or prompts.
+use super::lookup;
 use crate::cli::label::LabelCreate;
 use crate::commands::color;
 use crate::commands::confirm;
-use crate::commands::outcome;
 use crate::commands::team_key::configured_team_key;
 use crate::ctx::Ctx;
 use crate::error::{Error, Result, ResultExt};
 use crate::graphql::operations::label::{
-    CreateIssueLabel, CreateIssueLabelPayload, CreateIssueLabelVariables, IssueLabelCreateInput,
+    CreateIssueLabel, CreateIssueLabelVariables, IssueLabelCreateInput,
 };
 use crate::hook::Op;
 use crate::platform::prompt::{Choice, Prompter, Text};
@@ -19,12 +19,12 @@ enum Team {
     /// A `--team` reference, resolved before the label is created.
     Reference(TeamReference),
     /// A team picked at the prompt.
-    Picked(String),
+    Picked(ResolvedTeam),
 }
 
 struct Fields {
     name: String,
-    color: String,
+    color: Option<String>,
     description: Option<String>,
     team: Team,
 }
@@ -50,10 +50,7 @@ fn create(ctx: &Ctx, args: &LabelCreate) -> Result<()> {
     } else {
         Fields {
             name: args.name.clone().expect("non-interactive runs have a name"),
-            color: args
-                .color
-                .clone()
-                .map_or_else(|| color::INDIGO.to_owned(), String::from),
+            color: args.color.clone().map(String::from),
             description: args.description.clone(),
             team: team.map_or(Team::Workspace, Team::Reference),
         }
@@ -63,17 +60,28 @@ fn create(ctx: &Ctx, args: &LabelCreate) -> Result<()> {
         return Ok(());
     }
     let client = ctx.client()?;
-    let team_id = match &fields.team {
+    let team = match fields.team {
         Team::Workspace => None,
-        Team::Reference(lookup) => Some(ctx.spin(true, refs::team::resolve(client, lookup))?.id),
-        Team::Picked(id) => Some(id.clone()),
+        Team::Reference(lookup) => Some(ctx.spin(true, refs::team::resolve(client, &lookup))?),
+        Team::Picked(team) => Some(team),
     };
+    let parent = args
+        .parent
+        .as_deref()
+        .map(|name| lookup::parent(ctx, name, team.as_ref().map(|t| t.key.as_str())))
+        .transpose()?;
     let variables = CreateIssueLabelVariables {
         input: IssueLabelCreateInput {
-            name: fields.name.clone(),
-            color: fields.color.clone(),
-            description: fields.description.clone(),
-            team_id,
+            name: fields.name,
+            color: fields
+                .color
+                .or_else(|| parent.as_ref().map(|p| p.color.clone()))
+                .unwrap_or_else(|| color::INDIGO.to_owned()),
+            description: fields.description,
+            team_id: team.map(|t| t.id),
+            parent_id: parent.map(|p| p.id.into_inner()),
+            is_group: args.group.then_some(true),
+            group_type: args.group_type.map(Into::into),
         },
     };
     let Some(write) = crate::hook::prepare::<CreateIssueLabel>(ctx, &args.hook, variables)? else {
@@ -85,7 +93,13 @@ fn create(ctx: &Ctx, args: &LabelCreate) -> Result<()> {
             .await
             .map_err(|failure| failure.into_create_error("label"))
     })?;
-    ctx.print(render(&created.issue_label_create)?)
+    if !created.issue_label_create.success {
+        return Err(Error::new("Linear did not create the label"));
+    }
+    ctx.print(super::render(
+        "Created",
+        &created.issue_label_create.issue_label,
+    ))
 }
 
 /// Asks for the name when it is missing, and with `optional` for every
@@ -104,9 +118,9 @@ fn prompt(
         None => prompter.text(Text::new("Name:").required())?,
     };
     let color = match &args.color {
-        Some(color) => color.clone().into(),
-        None if optional => pick_color(&prompter)?,
-        None => color::INDIGO.to_owned(),
+        Some(color) => Some(color.clone().into()),
+        None if optional => pick_color(&prompter, args.parent.is_some())?,
+        None => None,
     };
     let description = match &args.description {
         Some(description) => Some(description.clone()),
@@ -130,20 +144,32 @@ fn prompt(
     })
 }
 
-/// A palette color, or a custom hex color; Indigo is the default.
-fn pick_color(prompter: &Prompter<'_>) -> Result<String> {
+/// A child defaults to its group's color. Other labels default to Indigo.
+fn pick_color(prompter: &Prompter<'_>, has_parent: bool) -> Result<Option<String>> {
+    enum Color {
+        Palette(&'static str),
+        Parent,
+        Custom,
+    }
     let mut choices: Vec<_> = color::PALETTE
         .iter()
-        .map(|(name, hex)| Choice::new(color::label(name, hex), Some(*hex)))
+        .map(|(name, hex)| Choice::new(color::label(name, hex), Color::Palette(hex)))
         .collect();
-    choices.push(Choice::new("Custom color", None));
+    choices.push(Choice::new("Custom color", Color::Custom));
     let indigo = color::PALETTE
         .iter()
         .position(|(_, hex)| *hex == color::INDIGO)
         .expect("the palette has indigo");
-    match prompter.select_from("Color:", choices, indigo)? {
-        Some(hex) => Ok(hex.to_owned()),
-        None => color::custom(prompter),
+    let default = if has_parent {
+        choices.insert(0, Choice::new("Use the group's color", Color::Parent));
+        0
+    } else {
+        indigo
+    };
+    match prompter.select_from("Color:", choices, default)? {
+        Color::Palette(hex) => Ok(Some(hex.to_owned())),
+        Color::Parent => Ok(None),
+        Color::Custom => color::custom(prompter).map(Some),
     }
 }
 
@@ -160,29 +186,10 @@ fn pick_team(
         "Workspace (shared by all teams)",
         Team::Workspace,
     )];
-    choices.extend(teams.into_iter().map(|team| {
-        Choice::new(
-            format!("{} ({})", team.name, team.key),
-            Team::Picked(team.id),
-        )
-    }));
+    choices.extend(
+        teams
+            .into_iter()
+            .map(|team| Choice::new(format!("{} ({})", team.name, team.key), Team::Picked(team))),
+    );
     prompter.select_from("Team:", choices, start)
-}
-
-fn render(payload: &CreateIssueLabelPayload) -> Result<String> {
-    if !payload.success {
-        return Err(Error::new("Linear did not create the label"));
-    }
-    let label = &payload.issue_label;
-    let mut output = outcome::done("Created", "label", &label.name, None);
-    output.push_str(&format!("  Color: {}\n", label.color));
-    if let Some(description) = label.description.as_deref().filter(|text| !text.is_empty()) {
-        output.push_str(&format!("  Description: {description}\n"));
-    }
-    let scope = match &label.team {
-        Some(team) if !team.name.is_empty() => format!("{} ({})", team.name, team.key),
-        Some(_) | None => "Workspace".to_owned(),
-    };
-    output.push_str(&format!("  Scope: {scope}\n"));
-    Ok(output)
 }

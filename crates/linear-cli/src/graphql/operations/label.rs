@@ -1,11 +1,11 @@
-//! Issue label operations: list, create and delete.
+//! Issue label operations: list, create, update and delete.
 
 use serde::Serialize;
 
 use super::common::DeletePayload;
 use super::common::IdVariablesFields;
-use super::common::NameVariablesFields;
 use super::team::StringComparator;
+use crate::graphql::edit::Edit;
 use crate::graphql::pagination::PageInfo;
 use crate::graphql::schema;
 
@@ -61,12 +61,40 @@ pub struct IssueLabelConnection {
 
 #[derive(cynic::QueryFragment, Serialize, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear")]
+#[serde(rename_all = "camelCase")]
 pub struct IssueLabel {
     pub id: cynic::Id,
     pub name: String,
     pub description: Option<String>,
     pub color: String,
     pub team: Option<Team>,
+    pub is_group: bool,
+    pub group_type: Option<LabelGroupType>,
+    pub parent: Option<ParentGroup>,
+}
+
+#[derive(cynic::QueryFragment, Serialize, Clone, Debug, PartialEq, Eq)]
+#[cynic(schema = "linear", graphql_type = "IssueLabel")]
+#[serde(rename_all = "camelCase")]
+pub struct ParentGroup {
+    pub id: cynic::Id,
+    pub name: String,
+    pub group_type: Option<LabelGroupType>,
+}
+
+#[derive(cynic::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+#[cynic(schema = "linear", rename_all = "camelCase")]
+pub enum LabelGroupType {
+    SingleSelect,
+    MultiSelect,
+}
+
+crate::graphql::scalars::open_enum_schema!(LabelGroupType, "`singleSelect`, `multiSelect`");
+
+#[derive(cynic::QueryVariables, Clone, Debug, PartialEq, Eq)]
+pub struct UpdateIssueLabelVariables {
+    pub id: String,
+    pub input: IssueLabelUpdateInput,
 }
 
 #[derive(cynic::QueryFragment, Serialize, Clone, Debug, PartialEq, Eq)]
@@ -99,6 +127,41 @@ pub struct IssueLabelCreateInput {
     #[schemars(skip_serializing_if = "Option::is_none")]
     #[cynic(skip_serializing_if = "Option::is_none")]
     pub team_id: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub is_group: Option<bool>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub group_type: Option<LabelGroupType>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+}
+
+#[derive(
+    cynic::InputObject, schemars::JsonSchema, serde::Deserialize, Clone, Debug, PartialEq, Eq,
+)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cynic(schema = "linear")]
+#[schemars(rename_all = "camelCase")]
+pub struct IssueLabelUpdateInput {
+    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[schemars(skip_serializing_if = "Option::is_none")]
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub group_type: Option<LabelGroupType>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
+    #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
+    pub description: Edit<String>,
+    #[schemars(skip_serializing_if = "Edit::is_unchanged")]
+    #[cynic(skip_serializing_if = "Edit::is_unchanged")]
+    #[serde(default)]
+    pub parent_id: Edit<String>,
 }
 
 #[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
@@ -109,67 +172,77 @@ pub struct IssueLabelCreateInput {
 )]
 pub struct CreateIssueLabel {
     #[arguments(input: $input)]
-    pub issue_label_create: CreateIssueLabelPayload,
+    pub issue_label_create: IssueLabelPayload,
 }
 
 #[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
-#[cynic(schema = "linear", graphql_type = "IssueLabelPayload")]
-pub struct CreateIssueLabelPayload {
+#[cynic(
+    schema = "linear",
+    graphql_type = "Mutation",
+    variables = "UpdateIssueLabelVariables"
+)]
+pub struct UpdateIssueLabel {
+    #[arguments(id: $id, input: $input)]
+    pub issue_label_update: IssueLabelPayload,
+}
+
+#[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
+#[cynic(schema = "linear")]
+pub struct IssueLabelPayload {
     pub success: bool,
-    // Non-null in the SDL: malformed null labels fail typed decoding.
-    pub issue_label: CreatedIssueLabel,
-}
-
-#[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
-#[cynic(schema = "linear", graphql_type = "IssueLabel")]
-pub struct CreatedIssueLabel {
-    pub id: cynic::Id,
-    pub name: String,
-    pub color: String,
-    pub description: Option<String>,
-    pub team: Option<CreatedLabelTeam>,
-}
-
-#[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
-#[cynic(schema = "linear", graphql_type = "Team")]
-pub struct CreatedLabelTeam {
-    pub key: String,
-    pub name: String,
+    pub issue_label: IssueLabel,
 }
 
 #[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
 #[cynic(schema = "linear", graphql_type = "Query", variables = "IdVariables")]
 pub struct GetLabelById {
     #[arguments(id: $id)]
-    pub issue_label: Label,
+    pub issue_label: IssueLabel,
 }
 
-#[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
-#[cynic(schema = "linear", graphql_type = "Query", variables = "NameVariables")]
-pub struct GetLabelByName {
-    #[arguments(filter: { name: { eqIgnoreCase: $name } })]
-    pub issue_labels: LabelConnection,
-}
-
-#[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
-#[cynic(schema = "linear", graphql_type = "IssueLabelConnection")]
-pub struct LabelConnection {
-    pub nodes: Vec<Label>,
-}
-
-#[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
-#[cynic(schema = "linear", graphql_type = "IssueLabel")]
-pub struct Label {
-    pub id: cynic::Id,
+#[derive(cynic::QueryVariables, Clone, Debug)]
+pub struct LabelNameVariables {
     pub name: String,
-    pub color: String,
-    pub team: Option<LabelTeam>,
+    pub first: i32,
+    #[cynic(skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
-#[derive(cynic::QueryFragment, Clone, Debug, PartialEq, Eq)]
-#[cynic(schema = "linear", graphql_type = "Team")]
-pub struct LabelTeam {
-    pub key: String,
+#[derive(cynic::QueryFragment, Clone, Debug)]
+#[cynic(
+    schema = "linear",
+    graphql_type = "Query",
+    variables = "LabelNameVariables"
+)]
+pub struct GetLabelByName {
+    #[arguments(filter: { name: { eqIgnoreCase: $name } }, first: $first, after: $after)]
+    pub issue_labels: IssueLabelConnection,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(schema = "linear", graphql_type = "Query", variables = "IdVariables")]
+pub struct GetGroupChildren {
+    #[arguments(id: $id)]
+    pub issue_label: Group,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(schema = "linear", graphql_type = "IssueLabel")]
+pub struct Group {
+    #[arguments(first: 1, includeArchived: true)]
+    pub children: ChildConnection,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(schema = "linear", graphql_type = "IssueLabelConnection")]
+pub struct ChildConnection {
+    pub nodes: Vec<ChildLabel>,
+}
+
+#[derive(cynic::QueryFragment, Debug)]
+#[cynic(schema = "linear", graphql_type = "IssueLabel")]
+pub struct ChildLabel {
+    pub id: cynic::Id,
     pub name: String,
 }
 

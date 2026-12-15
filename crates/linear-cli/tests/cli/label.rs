@@ -7,8 +7,11 @@ use crate::team::{resolve_vars, resolved};
 const ENG_ID: &str = "team-eng-id";
 const LABEL_UUID: &str = "abcdefab-1234-4678-90ab-abcdefabcdef";
 
-fn label(id: &str, name: &str, team: Value) -> Value {
-    json!({ "id": id, "name": name, "description": null, "color": "#ff0000", "team": team })
+pub(crate) fn label(id: &str, name: &str, team: Value) -> Value {
+    json!({
+        "id": id, "name": name, "description": null, "color": "#ff0000", "team": team,
+        "isGroup": false, "groupType": null, "parent": null
+    })
 }
 
 fn eng() -> Value {
@@ -139,9 +142,10 @@ fn list_workspace_only_filters_to_labels_without_a_team() {
 }
 
 fn created(name: &str) -> Value {
-    json!({ "issueLabelCreate": { "success": true, "issueLabel": {
-        "id": "l-new", "name": name, "color": "#abcdef", "description": "Crashes", "team": eng()
-    } } })
+    let mut created = label("l-new", name, eng());
+    created["description"] = json!("Crashes");
+    created["color"] = json!("#abcdef");
+    json!({ "issueLabelCreate": { "success": true, "issueLabel": created } })
 }
 
 #[test]
@@ -189,8 +193,8 @@ fn create_reports_unsuccessful_mutations() {
         .failure();
 }
 
-fn by_name(nodes: Vec<Value>) -> Value {
-    json!({ "issueLabels": { "nodes": nodes } })
+pub(crate) fn by_name(nodes: Vec<Value>) -> Value {
+    labels(nodes, Value::Null, false)
 }
 
 fn deleted() -> Value {
@@ -209,7 +213,10 @@ fn delete_by_name_deletes_the_matching_label() {
         .run(&["label", "delete", "Bug", "--yes"])
         .success()
         .stdout_has("Bug");
-    assert_eq!(api.variables("GetLabelByName"), json!({ "name": "Bug" }));
+    assert_eq!(
+        api.variables("GetLabelByName"),
+        json!({ "name": "Bug", "first":100 })
+    );
     assert_eq!(api.variables("DeleteIssueLabel"), json!({ "id": "l-bug" }));
 }
 
@@ -375,7 +382,10 @@ fn create_and_delete_dry_runs_print_the_write_and_send_none() {
 #[test]
 fn a_refusing_check_stops_a_label_write() {
     let api = MockLinear::start();
-    let cli = hooks::refusing(Cli::for_api(&api), &["label.create", "label.delete"]);
+    let cli = hooks::refusing(
+        Cli::for_api(&api),
+        &["label.create", "label.update", "label.delete"],
+    );
     cli.run(&["label", "create", "-n", "Bug"])
         .refused()
         .stderr_has("gate: Not today");
@@ -383,8 +393,255 @@ fn a_refusing_check_stops_a_label_write() {
         "GetLabelById",
         json!({ "issueLabel": label(LABEL_UUID, "Bug", eng()) }),
     );
+    cli.run(&["label", "update", LABEL_UUID, "--name", "Defect"])
+        .refused()
+        .stderr_has("gate: Not today");
+    api.on("GetLabelById", json!({ "issueLabel": group(eng()) }));
+    api.on(
+        "GetGroupChildren",
+        json!({"issueLabel":{"children":{"nodes":[]}}}),
+    );
     cli.run(&["label", "delete", LABEL_UUID, "--yes"])
         .refused()
         .stderr_has("gate: Not today");
     hooks::assert_no_writes(&api);
+}
+
+pub(crate) fn group(team: Value) -> Value {
+    let mut item = label(LABEL_UUID, "Area", team);
+    item["isGroup"] = json!(true);
+    item["groupType"] = json!("multiSelect");
+    item
+}
+
+#[test]
+fn group_filters_use_the_whole_list_before_limiting() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    let mut child = label("child", "API", eng());
+    child["parent"] = json!({"id": LABEL_UUID, "name":"Area","groupType":"multiSelect"});
+    for _ in 0..3 {
+        api.on(
+            "GetIssueLabels",
+            labels(vec![child.clone()], json!("next"), true),
+        )
+        .on(
+            "GetIssueLabels",
+            labels(vec![group(eng())], Value::Null, false),
+        );
+    }
+    cli.run(&["label", "list"])
+        .success()
+        .stdout_has("multi")
+        .stdout_has("Area");
+    let groups = cli
+        .run(&["label", "list", "--groups-only", "--limit", "1", "--json"])
+        .success()
+        .json_nodes();
+    assert_eq!(groups, [group(eng())]);
+    let children = cli
+        .run(&["label", "list", "--parent", "area", "--json"])
+        .success()
+        .json_nodes();
+    assert_eq!(children, [child]);
+}
+
+#[test]
+fn create_group_and_inherit_parent_color_in_the_right_scope() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "label",
+                "create",
+                "--name",
+                "Area",
+                "--group",
+                "--group-type",
+                "multi",
+                "--color",
+                "#abcdef"
+            ]
+        )[0]["input"],
+        json!({"name":"Area","color":"#abcdef","isGroup":true,"groupType":"multiSelect"})
+    );
+    api.on("ResolveTeam", resolved(ENG_ID, "ENG", "Engineering"))
+        .on(
+            "GetLabelByName",
+            by_name(vec![group(eng()), label("other", "Area", Value::Null)]),
+        );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "label", "create", "--name", "API", "--parent", "Area", "--team", "ENG"
+            ]
+        )[0]["input"],
+        json!({"name":"API","color":"#ff0000","parentId":LABEL_UUID,"teamId":ENG_ID})
+    );
+}
+
+#[test]
+fn update_uses_the_targets_scope_and_clears_only_explicit_fields() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    let child = label("child", "API", eng());
+    api.on("GetLabelByName", by_name(vec![child.clone()]))
+        .on("GetLabelById", json!({"issueLabel":group(eng())}))
+        .on("GetLabelByName", by_name(vec![child]));
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &["label", "update", "API", "--parent", LABEL_UUID]
+        ),
+        [
+            json!({"op":"label.update","v":1,"id":"child","workspace":null,"input":{"parentId":LABEL_UUID}})
+        ]
+    );
+    assert_eq!(
+        hooks::dry_run(
+            &api,
+            &cli,
+            &[
+                "label",
+                "update",
+                "API",
+                "--clear-parent",
+                "--clear-description"
+            ]
+        )[0]["input"],
+        json!({"parentId":null,"description":null})
+    );
+}
+
+#[test]
+fn rename_and_change_selection_in_one_update() {
+    let api = MockLinear::start();
+    let mut result = group(eng());
+    result["name"] = json!("Platform");
+    result["groupType"] = json!("singleSelect");
+    api.on("GetLabelByName", by_name(vec![group(eng())])).on(
+        "UpdateIssueLabel",
+        json!({"issueLabelUpdate":{"success":true,"issueLabel":result}}),
+    );
+    Cli::for_api(&api)
+        .run(&[
+            "label",
+            "update",
+            "Area",
+            "--name",
+            "Platform",
+            "--group-type",
+            "single",
+        ])
+        .success()
+        .stdout_has("Platform")
+        .stdout_has("single");
+    assert_eq!(
+        api.variables("UpdateIssueLabel"),
+        json!({"id":LABEL_UUID,"input":{"name":"Platform","groupType":"singleSelect"}})
+    );
+}
+
+#[test]
+fn invalid_combinations_fail_before_lookup() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    for args in [
+        &["label", "create", "--group", "--parent", "Area"][..],
+        &["label", "create", "--group-type", "multi"],
+        &["label", "update", "Area", "--team", "ENG"],
+        &["label", "update", "Area", "--group-type", "many"],
+        &[
+            "label",
+            "update",
+            "Area",
+            "--parent",
+            "Type",
+            "--clear-parent",
+        ],
+        &[
+            "label",
+            "update",
+            "Area",
+            "--group-type",
+            "multi",
+            "--parent",
+            "Type",
+        ],
+        &["label", "list", "--parent", "Area", "--groups-only"],
+    ] {
+        cli.run(args).usage_error();
+    }
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn reject_the_wrong_kind_or_scope_before_writing() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    api.on("GetLabelById", json!({"issueLabel":group(eng())}))
+        .on("GetLabelByName", by_name(vec![group(eng())]))
+        .on("GetLabelByName", by_name(vec![label("api", "API", eng())]));
+    cli.run(&["label", "create", "--name", "API", "--parent", LABEL_UUID])
+        .usage_error()
+        .stderr_has("--team");
+    cli.run(&["label", "update", "Area", "--parent", "Other"])
+        .usage_error()
+        .stderr_has("group");
+    cli.run(&["label", "update", "API", "--group-type", "multi"])
+        .usage_error()
+        .stderr_has("group");
+    hooks::assert_no_writes(&api);
+}
+
+#[test]
+fn deleting_a_group_requires_it_to_be_empty_even_with_yes() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    for children in [json!([{"id":"child","name":"API"}]), json!([])] {
+        api.on("GetLabelById", json!({"issueLabel":group(eng())}))
+            .on(
+                "GetGroupChildren",
+                json!({"issueLabel":{"children":{"nodes":children}}}),
+            );
+    }
+    let args = ["label", "delete", LABEL_UUID, "--yes"];
+    cli.run(&args)
+        .failure()
+        .stderr_has("API")
+        .stderr_has("--clear-parent");
+    hooks::assert_no_writes(&api);
+    api.on("DeleteIssueLabel", deleted());
+    cli.run(&args).success().stdout_has("group");
+}
+
+#[test]
+fn list_parent_distinguishes_empty_unknown_and_ambiguous_groups() {
+    let api = MockLinear::start();
+    let cli = Cli::for_api(&api);
+    let mut workspace = group(Value::Null);
+    workspace["id"] = json!("other");
+    for _ in 0..3 {
+        api.on(
+            "GetIssueLabels",
+            labels(vec![group(eng()), workspace.clone()], Value::Null, false),
+        );
+    }
+    cli.run(&["label", "list", "--parent", "Area"])
+        .usage_error()
+        .stderr_has("UUID");
+    cli.run(&["label", "list", "--parent", "Unknown"])
+        .not_found();
+    assert!(
+        cli.run(&["label", "list", "--parent", LABEL_UUID, "--json"])
+            .success()
+            .json_nodes()
+            .is_empty()
+    );
 }

@@ -346,6 +346,29 @@ linear issue comment add TEAM-123 --body-file notes.md
 linear issue comment add TEAM-123 --body "Fixed in #42" --reply-to COMMENT-ID
 ```
 
+### issue labels and groups
+
+A group organizes labels in one team or the workspace. Use a child label on an issue.
+A single-select group (the default) allows one child per issue. A multi-select group allows several.
+
+```sh
+linear label create --team ENG --name Platform --group --group-type multi
+linear label create --team ENG --name Android --parent Platform
+linear label list --team ENG --groups-only
+linear label list --team ENG --parent Platform --json
+linear label update Android --team ENG --clear-parent
+linear label update Platform --team ENG --name OS --group-type single
+linear label update Android --team ENG --parent OS
+```
+
+For workspace labels, omit `--team` when creating both the group and its children.
+Use a UUID when names repeat. The GROUP column shows a group's selection mode in brackets
+or a child label's parent name. JSON includes `isGroup`, `groupType` and `parent`
+with the group's ID, name and selection mode.
+
+Linear deletes child labels when it deletes their group. The CLI refuses to delete a group
+until you move or detach every child, even with `--yes`.
+
 ### teams
 
 wherever a command takes a team, pass its key, its name, or its UUID. keys are canonical; an unknown team errors and lists the valid keys.
