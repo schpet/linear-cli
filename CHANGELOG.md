@@ -9,6 +9,7 @@
 ### Changed
 
 - `linear skill show` is much shorter, so coding agents see all of it: Claude Code was showing only the first 2 KB of a guide made longer by preferences. Detailed recipes moved to each command's page, such as `linear skill show issue jj start`, and pages no longer repeat the sections they share. If your preferences still make the output too long, it opens with a warning that tells the agent how to read all of it. Custom guide templates can use the new `command_groups` field
+- The agent guide and the `--help` of commands that take Markdown now say outright that Linear's Markdown is not GitHub's, and correct the habits agents bring from it: `@name` mentions, bare issue IDs, `<details>` and a quoted `\n`
 
 ## [4.2.2] - 2026-12-14
 

@@ -114,6 +114,30 @@ fn command_pages_leave_shared_sections_to_the_guide() {
 }
 
 #[test]
+fn the_guide_and_writing_pages_correct_markdown_habits() {
+    // Agents assume GitHub's syntax, and an agent may read only one of these.
+    let pages = [
+        "issue create",
+        "issue update",
+        "issue comment add",
+        "issue comment update",
+        "document create",
+        "project-update create",
+    ];
+    for text in pages.map(page).into_iter().chain([rendered()]) {
+        for correction in [
+            "not GitHub",
+            "`@name`",
+            "`+++ [",
+            "`<details>",
+            "linear markdown",
+        ] {
+            assert!(text.contains(correction), "missing {correction}: {text}");
+        }
+    }
+}
+
+#[test]
 fn the_guide_points_only_at_pages_that_exist() {
     let guide = rendered();
     let mut found = 0;

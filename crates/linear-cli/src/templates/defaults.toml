@@ -242,8 +242,10 @@ guide_how_to_work = '''
   call for.
 - Before each write, check it against that command's section below, which can
   hold this user's or team's own rules.
-- In anything you write to Linear, refer to an issue by its URL instead of its
-  ID, and mention a person by their profile URL. See "Markdown bodies" below.
+- Linear's Markdown is not GitHub's, and mistakes give no error. Read "Markdown
+  bodies" below before you write text to Linear, even if you think you know the
+  syntax. Mention a person by their profile URL, not `@name`, and refer to an
+  issue by its URL, not its ID.
 - Prefer a dedicated command over `linear api`. Use the GraphQL fallback only
   when no command or flag covers the operation.
 - `linear COMMAND --help` is the reference for a command's options.
@@ -647,23 +649,32 @@ guide_markdown_rules = '''
 {% if not command_help -%}
 ## Markdown bodies
 
-Write multi-line Markdown to a file and pass it with `--description-file`
-(`issue create`, `issue update`) or `--body-file` (`comment add`,
-`comment update`). Inline `--description` and `--body` are for one line of
-text; a shell-quoted multi-line value tends to arrive with literal `\n`.
+Linear's Markdown is not GitHub's. With these habits the text comes
+out wrong, or nobody is notified:
 
-Write people and issues as bare Linear URLs, without link syntax or backticks:
+| Do not write | Write |
+| --- | --- |
+| `@sam`, `@[Sam](id)` or `[Sam](url)` | the bare URL `https://linear.app/acme/profiles/sam` |
+| `ENG-123` or `[ENG-123](url)` | the bare URL `https://linear.app/acme/issue/ENG-123/fix-the-login` |
+| `<details><summary>Log</summary>` | `+++ [Log]` on its own line, the text, then `+++` on its own line |
 
-- A person: `https://linear.app/acme/profiles/someuser`, from the `url` field of
-  `linear team members ENG --json`. `@name` and `[Name](url)` stay plain text and
-  notify nobody.
-- An issue: `https://linear.app/acme/issue/ENG-123/fix-the-login`, as printed by
-  `linear issue url ENG-123`. Write "Blocked by" and that URL, not "Blocked by
-  ENG-123".
+So a comment that mentions a person and another issue reads:
 
-If the person is not in the issue's team, confirm with the user before
-searching the whole workspace with `linear user list --json`. Run
-`linear markdown` for collapsible sections and the full rules.
+```text
+https://linear.app/acme/profiles/sam can you take a look? This is blocked by
+https://linear.app/acme/issue/ENG-123/fix-the-login
+```
+
+- Copy URLs from the CLI, without backticks: a person's is the `url` field of
+  `linear team members ENG --json`; `linear issue url ENG-123` prints an issue's.
+- If the person is not in the issue's team, confirm with the user before
+  searching the whole workspace with `linear user list --json`.
+- Write multi-line Markdown to a file and pass it with `--description-file`
+  (`issue create`, `issue update`) or `--body-file` (`comment add`,
+  `comment update`). Inline `--description` and `--body` are for one line of
+  text; a shell-quoted multi-line value tends to arrive with literal `\n`.
+
+`linear markdown` prints the full rules.
 
 {% endif -%}
 {% endblock %}'''
