@@ -18,7 +18,13 @@ pub enum SkillCommand {
     /// The guide is Markdown and comes from this binary, so it describes the
     /// commands this version has, with global and project template preferences.
     /// It needs no login or network. Use --builtin to bypass all configuration.
-    /// Name a command path for its inherited guidance and full options.
+    ///
+    /// Name a command path for that command's page: its options, its recipes
+    /// and the preferences that apply to it. Pages leave out the rules for
+    /// every command, so read the guide first.
+    ///
+    /// Coding agents cut long output. The guide is kept short enough for them,
+    /// and opens with a warning when preferences make it longer than that.
     ///
     /// An agent with the skill installed reads the guide through the skill. An
     /// agent without it can run this command to read the same guide.

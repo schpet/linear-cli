@@ -435,7 +435,7 @@ a bulk command (`--bulk`) that fails for several reasons exits with the first of
 
 ## skills
 
-linear-cli teaches AI agents to use it. the guide ships with the `linear` binary and applies your global and project [template preferences](docs/templating.md). it covers common workflows and the graphql api for anything the cli doesn't do. `linear skill show issue comment add` prints inherited guidance and help for one command. guide generation needs no login or network; `linear skill show --builtin` ignores configuration for recovery.
+linear-cli teaches AI agents to use it. the guide ships with the `linear` binary and applies your global and project [template preferences](docs/templating.md). it covers common workflows and the graphql api for anything the cli doesn't do. `linear skill show issue comment add` prints one command's page: its help, recipes and inherited preferences. guide generation needs no login or network; `linear skill show --builtin` ignores configuration for recovery.
 
 ```bash
 linear skill setup            # install the skill for claude code, codex, opencode and pi

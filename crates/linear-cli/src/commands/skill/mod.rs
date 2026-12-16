@@ -77,8 +77,7 @@ fn print(stdout: &[u8], stderr: &str) -> Result<()> {
     output::eprint(stderr.as_bytes())
 }
 
-/// Prints the guide as raw Markdown: no pager, color or wrapping, so an agent
-/// reads all of it in one call.
+/// Prints the guide as raw Markdown, without a pager, color or wrapping.
 fn show(
     args: &cli::skill::SkillShow,
     templates: &TemplateConfig,
@@ -88,9 +87,31 @@ fn show(
     if !pre_write_hook_section.is_empty() {
         rendered = format!("{}\n\n{pre_write_hook_section}", rendered.trim_end());
     }
+    let rendered = with_length_notice(rendered);
     let stdout = Stdout::new();
     stdout.write(rendered.as_bytes())?;
     stdout.flush()
+}
+
+/// The longest guide that coding agents are sure to see whole. Claude Code
+/// shows only the first 2 KB of a command's output once it passes 30,000
+/// characters, and Codex cuts the middle out at about 40,000 bytes.
+const SEEN_WHOLE_CHARS: usize = 28_000;
+const SEEN_WHOLE_BYTES: usize = 38_000;
+
+/// Template preferences can make a guide any length. Every tool keeps the
+/// start of what it cuts, so an agent always sees a warning placed there.
+fn with_length_notice(guide: String) -> String {
+    let length = guide.chars().count();
+    if length <= SEEN_WHOLE_CHARS && guide.len() <= SEEN_WHOLE_BYTES {
+        return guide;
+    }
+    format!(
+        "**This guide is {length} characters long, so your tool may have cut it.** Run the same \
+        command again, with all of its arguments, and send the output to a file by adding \
+        `> \"${{TMPDIR:-/tmp}}/linear-guide.md\"`. Read the whole file, in parts of at most 12000 \
+        characters, before you run any other `linear` command.\n\n{guide}"
+    )
 }
 
 /// The name of this run's backup directory: the time, to the second.

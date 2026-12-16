@@ -118,6 +118,7 @@ impl Slot {
 pub struct SkillContext {
     pub version: String,
     pub commands: String,
+    pub command_groups: String,
     pub command_guidance: String,
     pub command_help: String,
     pub markdown_rules: String,
@@ -942,6 +943,7 @@ fn context_fields(name: &str) -> Option<&'static [&'static str]> {
             Some(&[
                 "version",
                 "commands",
+                "command_groups",
                 "command_guidance",
                 "command_help",
                 "markdown_rules",

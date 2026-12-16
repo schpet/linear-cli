@@ -42,7 +42,15 @@ pub fn render(root: &Command, templates: &TemplateConfig, target: &[String]) -> 
     } else {
         let mut command = selected
             .clone()
-            .bin_name(format!("linear {}", path.join(" ")));
+            .bin_name(format!("linear {}", path.join(" ")))
+            // The same on every page: `linear --help` has them.
+            .mut_args(|arg| {
+                if arg.is_global_set() {
+                    arg.hide(true)
+                } else {
+                    arg
+                }
+            });
         format!(
             "## Command help\n\n```text\n{}```\n\n",
             command.render_long_help()
@@ -51,6 +59,7 @@ pub fn render(root: &Command, templates: &TemplateConfig, target: &[String]) -> 
     let mut context = SkillContext {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         commands: command_index(&root),
+        command_groups: command_groups(&root),
         command_help,
         markdown_rules: MARKDOWN.trim_end().to_owned(),
         exit_status: EXIT_STATUS.to_owned(),
@@ -118,6 +127,30 @@ pub(super) fn command_index(root: &Command) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// One line per top-level command, naming everything below it:
+/// `issue: mine, view, comment add|list`.
+pub(super) fn command_groups(root: &Command) -> String {
+    visible(root)
+        .filter(|command| !UNLISTED.contains(&command.get_name()))
+        .map(|command| {
+            let children = visible(command)
+                .map(|child| {
+                    let leaves = visible(child).map(Command::get_name).collect::<Vec<_>>();
+                    format!("{} {}", child.get_name(), leaves.join("|"))
+                        .trim_end()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>();
+            if children.is_empty() {
+                command.get_name().to_owned()
+            } else {
+                format!("{}: {}", command.get_name(), children.join(", "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn visible(command: &Command) -> impl Iterator<Item = &Command> {
