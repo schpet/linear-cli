@@ -35,11 +35,14 @@ mod tests;
 
 /// Shown under `--help` for commands that take Markdown text.
 const LINEAR_MARKDOWN: &str = "\
-Linear Markdown: use plain Linear URLs for mentions and issue references, not
-bare issue IDs, `@name`, `@[Name](id)` or `[Name](url)`. Get a person's URL from
-the `url` field of `linear team members <TEAM> --json`, or an issue's from
-`linear issue url <ID>`.
-Run `linear markdown` for collapsible sections and the full reference.";
+Linear Markdown is not GitHub Markdown, and mistakes in it give no error:
+- Mention a person with their bare profile URL. `@name`, `@[Name](id)` and
+  `[Name](url)` stay plain text and notify nobody. Get the URL from the `url`
+  field of `linear team members <TEAM> --json`.
+- Refer to an issue by its bare URL, from `linear issue url <ID>`, not its ID.
+- Collapse a section with `+++ [title]` and a closing `+++`, not `<details>`.
+- Pass text of more than one line in a file: a quoted `\\n` is not a line break.
+Run `linear markdown` for examples and the full rules.";
 
 /// What each exit status means. `linear --help` and the agent guide both print
 /// it, so it is written once.
