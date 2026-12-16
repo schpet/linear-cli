@@ -15,12 +15,31 @@ use crate::cli::skill::Agent;
 use crate::config::{FileKind, FileSource, RealFileSource};
 
 fn rendered() -> String {
+    page("")
+}
+
+/// The shipped page of a command path such as `issue create`; "" is the guide.
+fn page(path: &str) -> String {
+    let target: Vec<String> = path.split_whitespace().map(str::to_owned).collect();
     guide::render(
         &cli::command(),
         &crate::templates::TemplateConfig::builtin(),
-        &[],
+        &target,
     )
     .expect("builtin guide")
+}
+
+/// Every path with a page, without the leading `linear`.
+fn page_paths() -> Vec<String> {
+    let mut root = cli::command();
+    root.build();
+    let mut paths = Vec::new();
+    runnable_paths(&root, "", false, &mut paths);
+    paths
+        .into_iter()
+        .filter(|(_, hidden)| !hidden)
+        .map(|(path, _)| path.trim().to_owned())
+        .collect()
 }
 
 /// Every command path a user can run, such as `linear issue comment add`.
@@ -37,12 +56,102 @@ fn runnable_paths(command: &Command, parent: &str, hidden: bool, out: &mut Vec<(
 }
 
 #[test]
-fn the_guide_fills_every_placeholder_and_stays_short() {
+fn the_guide_fills_every_placeholder() {
+    for path in std::iter::once(String::new()).chain(page_paths()) {
+        assert!(
+            !page(&path).contains("{{"),
+            "an unfilled placeholder remains: {path}"
+        );
+    }
+}
+
+// Claude Code shows 2 KB of any output over 30,000 characters. The guide also
+// has to leave room for a user's own preferences.
+// When one of these fails, move detail to a command's page (a `command_help`
+// branch in its template) instead of raising the limit.
+
+#[test]
+fn the_guide_leaves_room_for_preferences() {
+    let length = rendered().chars().count();
+    assert!(length <= 12_000, "the guide is {length} characters");
+}
+
+#[test]
+fn command_pages_can_be_read_several_at_a_time() {
+    for path in page_paths() {
+        let length = page(&path).chars().count();
+        // A group's page holds the recipes of everything in it.
+        let limit = if path == "issue" { 14_000 } else { 8_000 };
+        assert!(length <= limit, "{path}: {length} characters");
+    }
+    // Agents chain the pages of a task's commands in one call.
+    let chained: usize = [
+        "issue create",
+        "issue update",
+        "issue comment add",
+        "issue gh pr",
+    ]
+    .into_iter()
+    .map(|path| page(path).chars().count())
+    .sum();
+    assert!(chained <= 24_000, "four pages are {chained} characters");
+}
+
+#[test]
+fn command_pages_leave_shared_sections_to_the_guide() {
+    for path in page_paths() {
+        let page = page(&path);
+        assert!(page.contains("Run `linear skill show` on its own first"));
+        for shared in [
+            "## How to work",
+            "## Markdown bodies",
+            "## Exit status",
+            "Global options:",
+        ] {
+            assert!(!page.contains(shared), "{path} repeats {shared}");
+        }
+    }
+}
+
+#[test]
+fn the_guide_points_only_at_pages_that_exist() {
     let guide = rendered();
-    assert!(!guide.contains("{{"), "an unfilled placeholder remains");
-    // An agent reads the whole guide on every load.
-    let lines = guide.lines().count();
-    assert!(lines < 615, "the guide is {lines} lines");
+    let mut found = 0;
+    for rest in guide.split("`linear skill show ").skip(1) {
+        let path = rest.split('`').next().unwrap_or_default();
+        if path.is_empty() || path == "COMMAND" {
+            continue;
+        }
+        page(path);
+        found += 1;
+    }
+    assert!(found > 5, "found {found} references");
+}
+
+#[test]
+fn only_a_guide_a_tool_may_cut_opens_with_a_warning() {
+    let fits = "a".repeat(super::SEEN_WHOLE_CHARS);
+    assert_eq!(super::with_length_notice(fits.clone()), fits);
+    // Claude Code counts characters, and Codex counts bytes.
+    let too_many_bytes = "あ".repeat(super::SEEN_WHOLE_BYTES / 3 + 1);
+    for long in [format!("{fits}!"), too_many_bytes] {
+        let noticed = super::with_length_notice(long.clone());
+        assert!(noticed.starts_with("**This guide is "));
+        assert!(noticed.ends_with(&long), "the guide itself is unchanged");
+        let before = noticed.len() - long.len();
+        assert!(before < 1_000, "the warning must fit in a short preview");
+    }
+}
+
+#[test]
+fn command_pages_keep_retired_options_hidden() {
+    let page = page("issue gh pr");
+    assert!(page.contains("--references"));
+    let options = page.split("\nOptions:\n").nth(1).expect("options");
+    let options = options.split("\n```").next().unwrap_or_default();
+    for retired in ["--draft", "--head", "--web"] {
+        assert!(!options.contains(retired), "{retired} is listed: {options}");
+    }
 }
 
 #[test]
@@ -73,10 +182,33 @@ fn the_guide_names_the_version_that_printed_it() {
 }
 
 #[test]
-fn the_guide_carries_the_exit_statuses_and_markdown_rules_help_prints() {
-    let guide = rendered();
-    assert!(guide.contains(cli::EXIT_STATUS));
-    assert!(guide.contains(include_str!("../../cli/markdown.txt").trim_end()));
+fn the_guide_carries_the_exit_statuses_help_prints() {
+    assert!(rendered().contains(cli::EXIT_STATUS));
+}
+
+#[test]
+fn the_guide_names_every_visible_command_by_group() {
+    let mut root = cli::command();
+    root.build();
+    let groups = guide::command_groups(&root);
+    assert!(rendered().contains(&groups));
+    let mut listed = BTreeSet::new();
+    for line in groups.lines() {
+        let (group, children) = line.split_once(": ").unwrap_or((line, ""));
+        listed.insert(group.to_owned());
+        for child in children.split(", ").filter(|child| !child.is_empty()) {
+            let (name, leaves) = child.split_once(' ').unwrap_or((child, ""));
+            listed.insert(format!("{group} {name}"));
+            for leaf in leaves.split('|').filter(|leaf| !leaf.is_empty()) {
+                listed.insert(format!("{group} {name} {leaf}"));
+            }
+        }
+    }
+    let expected: BTreeSet<String> = page_paths()
+        .into_iter()
+        .filter(|path| !path.starts_with("completions"))
+        .collect();
+    assert_eq!(listed, expected);
 }
 
 #[test]
@@ -157,14 +289,14 @@ fn shell_words(line: &str) -> Vec<String> {
     words
 }
 
-/// The `linear ...` command lines in the guide's `bash` fences, with
+/// The `linear ...` command lines in a page's `bash` fences, with
 /// backslash continuations joined. A fence opened as `bash no-check` holds
 /// shell that is not a plain `linear` invocation and is skipped.
-fn guide_examples() -> Vec<String> {
+fn examples(page: &str) -> Vec<String> {
     let mut examples = Vec::new();
     let mut checking = false;
     let mut pending = String::new();
-    for line in rendered().lines() {
+    for line in page.lines() {
         if let Some(info) = line.strip_prefix("```") {
             checking = info == "bash";
             pending.clear();
@@ -212,7 +344,10 @@ fn shell_words_follow_quotes_and_stop_at_comments_and_pipes() {
 
 #[test]
 fn every_example_in_the_guide_parses() {
-    let examples = guide_examples();
+    let examples: BTreeSet<String> = std::iter::once(String::new())
+        .chain(page_paths())
+        .flat_map(|path| examples(&page(&path)))
+        .collect();
     assert!(examples.len() > 40, "found {} examples", examples.len());
     for example in examples {
         let root = cli::command();

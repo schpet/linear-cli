@@ -1,6 +1,8 @@
 # Shipped guide prose, message templates and display templates.
 # Shipped names are registered as immutable builtin/<name> aliases by Rust.
-# Facts: version, markdown_rules, exit_status, commands, command_guidance, command_help.
+# Facts: version, markdown_rules, exit_status, commands, command_groups, command_guidance, command_help.
+# command_help is empty in the full guide. Templates branch on it to keep the guide short enough for
+# coding agents' output limits, and to give detail on a command's own page.
 # Rust assembles command_guidance by discovering all effective command hooks.
 # Markdown rules and exit status remain canonical Rust-generated facts.
 
@@ -185,70 +187,90 @@ issue_history_person = '''
 
 guide = '''
 {% block content -%}
-{% include "guide_intro" -%}
-{% include "guide_how_to_work" -%}
-{% include "guide_common_tasks" -%}
-{{ command_guidance -}}
-{% include "guide_markdown_rules" -%}
-{% include "guide_exit_status" -%}
-{% include "guide_help_notes" -%}
-{% include "guide_commands" -%}
+{% set intro %}{% include "guide_intro" %}{% endset -%}
+{% set how_to_work %}{% include "guide_how_to_work" %}{% endset -%}
+{% set common_tasks %}{% include "guide_common_tasks" %}{% endset -%}
+{% set markdown_rules_section %}{% include "guide_markdown_rules" %}{% endset -%}
+{% set exit_status_section %}{% include "guide_exit_status" %}{% endset -%}
+{% set help_notes %}{% include "guide_help_notes" %}{% endset -%}
+{% set command_list %}{% include "guide_commands" %}{% endset -%}
+{% for part in [intro, how_to_work, common_tasks, command_guidance, markdown_rules_section, exit_status_section, help_notes, command_list] if part | trim -%}
+{{ part | trim }}{% if not loop.last %}
+
+{% endif %}
+{%- endfor %}
 {% endblock %}'''
 
 guide_targeted = '''
 {% block content -%}
-{% include "guide_intro" -%}
-{% include "guide_how_to_work" -%}
-{{ command_help -}}
-{{ command_guidance -}}
-{% include "guide_markdown_rules" -%}
-{% include "guide_exit_status" -%}
+{% set intro %}{% include "guide_intro" %}{% endset -%}
+{% set how_to_work %}{% include "guide_how_to_work" %}{% endset -%}
+{% set markdown_rules_section %}{% include "guide_markdown_rules" %}{% endset -%}
+{% set exit_status_section %}{% include "guide_exit_status" %}{% endset -%}
+{% for part in [intro, how_to_work, command_help, command_guidance, markdown_rules_section, exit_status_section] if part | trim -%}
+{{ part | trim }}{% if not loop.last %}
+
+{% endif %}
+{%- endfor %}
 {% endblock %}'''
 
 guide_intro = '''
 {% block content -%}
+{% if command_help -%}
+# One command of linear {{ version }}
+
+Run `linear skill show` on its own first, if you have not read it: it has the
+rules for every command, which this page leaves out.
+
+{% else -%}
 # Linear CLI (linear {{ version }})
 
-Work with Linear from the command line: issues, comments, projects, cycles,
-documents, labels, initiatives, and the GraphQL API. This guide is printed by
-the installed `linear` binary, so it describes the commands that version has.
+Work with Linear from the command line. This guide is printed by the installed
+`linear` binary, so it describes the commands that version has. Read all of it
+before your first command. It has the rules and preferences that apply
+everywhere, and names the pages to read before less common tasks.
 
+{% endif -%}
 {% endblock %}'''
 
 guide_how_to_work = '''
 {% block content -%}
+{% if not command_help -%}
 ## How to work
 
-- Prefer a dedicated command over `linear api`. Use the GraphQL fallback only
-  when no command or flag covers the operation.
-- Run `linear COMMAND --help` for a command's full options. The help is the
-  reference; this guide covers the common tasks and the things help cannot say.
-- Add `--json` when you will read the result with a program. Lists print a JSON
-  array, views print one object.
-- Add `--no-input` to writes in scripts, so a missing value is an error instead
-  of a prompt.
-- For comments and other Markdown bodies, follow "Markdown bodies" below
-  (`linear markdown` prints the same rules). Reference issues with bare URLs
-  instead of IDs, and @mention people with their profile URLs.
-- The default team comes from `.linear.toml` or `LINEAR_TEAM_ID`. If a command
-  asks for one, pass `--team`; `linear team list` shows the teams.
 - Do not create, change or comment on anything the user's request does not
   call for.
-- Run `linear config check` to validate loaded settings and template overlays
-  locally without login or network. Ignored legacy settings are safe to leave
-  in place; the check reports their sources without printing their values.
+- Before each write, check it against that command's section below, which can
+  hold this user's or team's own rules.
+- In anything you write to Linear, refer to an issue by its URL instead of its
+  ID, and mention a person by their profile URL. See "Markdown bodies" below.
+- Prefer a dedicated command over `linear api`. Use the GraphQL fallback only
+  when no command or flag covers the operation.
+- `linear COMMAND --help` is the reference for a command's options.
+  `linear skill show COMMAND` (such as `linear skill show issue create`) prints
+  its options, recipes and preferences on one page. Read a page
+  when this guide points to it. Run each one on its own: several in one call
+  can be cut off.
+- Add `--json` when you will read the result with a program. Lists print a JSON
+  array, views print one object. Lists inside them, such as an issue's `labels`,
+  are plain arrays too: `.labels[].name`. Only `linear api` has `nodes`.
+- Add `--no-input` to writes in scripts, so a missing value is an error instead
+  of a prompt.
+- The default team comes from `.linear.toml` or `LINEAR_TEAM_ID`. If a command
+  asks for one, pass `--team`; `linear team list` shows the teams.
+- A set flag such as `--team` or `--label` replaces the whole set and cannot be
+  combined with that set's `--add-*` and `--remove-*` flags.
+- `linear config check` validates settings and templates without login or
+  network.
 
-A set flag such as `--team` or `--label` replaces the whole set and cannot be
-combined with that set's `--add-*` and `--remove-*` flags.
-
+{% endif -%}
 {% endblock %}'''
 
 skill_issue = '''
 {% block content -%}
 - Name the issue in every command (`ENG-123`, an issue URL, or a bare number
   in the configured team). Nothing is read from the git branch or jj change
-  unless you pass `@git` or `@jj` (see "Use the issue of the current branch or
-  change").
+  unless you pass `@git` or `@jj`.
 
 ### Start, complete or cancel an issue
 
@@ -259,10 +281,8 @@ linear issue cancel ENG-123     # to the team's canceled status
 ```
 
 These change only the status and never touch git or jj. An issue already in a
-status of that type is left alone, and `start` also leaves a closed issue
-alone. When the team has several completed or canceled statuses the command
-lists them: choose one with `linear issue update ENG-123 --state "<name>"`,
-which is also how to reach any other status (`In Review`, `Backlog`, ...).
+status of that type is left alone. Reach any other status, or choose between
+several completed ones, with `linear issue update ENG-123 --state "<name>"`.
 
 {% endblock %}'''
 
@@ -297,15 +317,18 @@ linear issue query --project "Mobile App" --state backlog --state triage --unass
 linear issue query --assignee sam --label bug --updated-after 2026-01-01
 ```
 
+{% if command_help -%}
 For human-readable output, `--columns` selects table columns. The experimental
 `--format` option selects a named row template from `[template-aliases]`.
 Enable it with `--experimental-templates` or `templates = true` under
 `[experimental]` in Linear config. It may change or be removed in a minor release.
 
+{% endif -%}
 {% endblock %}'''
 
 skill_issue_mine = '''
 {% block content -%}
+{% if command_help -%}
 `issue mine` shows your own issues. Use `issue query` for
 anything scoped to other people or to a whole team or project.
 
@@ -319,6 +342,12 @@ linear issue mine --state started --sort priority
 - Use `--columns` to choose table columns. Enable experimental templates with
   `--experimental-templates` or `templates = true` under `[experimental]`
   in Linear config to use a named row with `--format`.
+
+{% else -%}
+`linear issue mine` lists your own issues. Use `issue query` for anything
+scoped to other people or to a whole team or project.
+
+{% endif -%}
 {% endblock %}'''
 
 skill_issue_view = '''
@@ -334,6 +363,7 @@ linear issue url ENG-123           # print just the URL
 
 `issue view --json` prints an object for one issue and an array when several
 are named. If any of them cannot be fetched, the command fails and prints none.
+{% if command_help -%}
 Under the state, the view lists unfinished issues it is `Blocked by:` and
 `Blocks:`. JSON has all relations: `inverseRelations` (other side `issue`) and
 `relations` (`relatedIssue`). A `blocks` relation is current while the blocking
@@ -341,7 +371,7 @@ issue's `state.type` is neither `completed` nor `canceled`.
 `issue history` is the timeline: creation, changes and comments, oldest first.
 Experimental templates can override `issue_view` and `issue_history`; inspect
 one with `linear config get templates.issue_view --defaults`.
-
+{% endif %}
 {% endblock %}'''
 
 skill_issue_create = '''
@@ -360,20 +390,21 @@ skill_issue_update = '''
 ### Update state, assignee or labels
 
 ```bash
-linear issue update ENG-123 --state "In Review" --assignee sam
-linear issue update ENG-123 --unassign
+linear issue update ENG-123 --state "In Review" --assignee sam   # or --unassign
 linear issue update ENG-123 --delegate linear                # hand to an agent; separate from the assignee
-linear issue update ENG-123 --clear-delegate
 linear issue update ENG-123 --add-label security             # add, keep existing labels
 linear issue update ENG-123 --remove-label sprint-42         # detach; does not delete the label
-linear issue update ENG-123 --remove-label sprint-42 --add-label sprint-43  # atomic swap
 linear issue update ENG-123 --label infra --label security   # replaces the label set
+{% if command_help -%}
+linear issue update ENG-123 --remove-label sprint-42 --add-label sprint-43  # atomic swap
+{% endif -%}
 ```
 
 {% endblock %}'''
 
 skill_issue_jj_start = '''
 {% block content -%}
+{% if command_help -%}
 Only when a branch or jj change is wanted too: `linear issue git start ENG-123`
 creates or switches to the issue's git branch, and `linear issue jj start
 ENG-123` creates a new jj change (or reuses an empty, undescribed one) and
@@ -396,10 +427,18 @@ Keep the `Linear-issue` trailer when you reword or squash that change, or
 in an empty change on top of the described one. If moving the issue fails, the branch or change stays as the
 printed lines say.
 
+{% else -%}
+Only when a branch or jj change is wanted too, `linear issue git start ENG-123`
+switches to the issue's git branch, and `linear issue jj start ENG-123`
+describes a jj change with `Linear-issue` trailers. Both then start the issue.
+Read `linear skill show issue jj start` before using the jj one.
+
+{% endif -%}
 {% endblock %}'''
 
 skill_issue_id = '''
 {% block content -%}
+{% if command_help -%}
 ### Use the issue of the current branch or change
 
 `@git` and `@jj` work wherever a command takes an issue, including `--parent`
@@ -418,6 +457,12 @@ A command that acts on one issue refuses a reference that names several, and
 only. When unsure what a reference stands for, run `linear issue id` with it
 first and pass the IDs it prints. In PowerShell, quote them: `'@git'`.
 
+{% else -%}
+`@git` and `@jj` stand for the issues of the current branch or change wherever a
+command takes an issue. `linear issue id @jj` prints what one stands for; see
+`linear skill show issue id`.
+
+{% endif -%}
 {% endblock %}'''
 
 skill_issue_gh_pull-request = '''
@@ -425,61 +470,23 @@ skill_issue_gh_pull-request = '''
 ### Open a pull request for one or more issues
 
 ```bash
-linear issue gh pr ENG-123                      # gh pr create, titled "ENG-123 <issue title>"
-linear issue gh pr ENG-123 -F body.md           # your description, then the issue links
-linear issue gh pr ENG-123 ENG-124 --title "Fix login"  # one pull request that closes both
-linear issue gh pr ENG-123 -- --draft --base main --reviewer alice
-linear issue gh pr ENG-123 -- --head my-topic   # from a branch that is already pushed
+linear issue gh pr ENG-123                              # titled "ENG-123 <issue title>"
+linear issue gh pr ENG-123 -F body.md                   # your description, then the issue links
+linear issue gh pr ENG-123 ENG-124 --title "Fix login"  # by default, several issues need --title
+linear issue gh pr ENG-123 -- --head my-topic --draft   # after --, flags for `gh pr create`
 ```
 
-Before `--` is what linear builds: the title and the body. Everything after
-`--` goes to `gh pr create` unchanged, after linear's `--title` and `--body`,
-so a flag there wins: a `--title` or `--body` after `--` replaces linear's,
-issue links included. gh's own `--template` cannot be used, since linear
-always passes a body. See `gh pr create --help` for the rest; `-- --editor`
-edits the title and body before creating, `-- --web` finishes in the browser.
-The issue is always named; `linear issue gh pr` on its own is an error.
-
-The title is `--title` exactly as given, or `templates.pr_title`. Its default
-is `ENG-123 <issue title>` for one issue and requires `--title` for several;
-a custom template can summarize several issues. `templates.pr_body` receives
-`--body` or `--body-file` (`-` for stdin) as description data. By default it adds
-`Fixes ENG-123` (or `Fixes ENG-123 and ENG-124`, which Linear reads to close
-them on merge), then every issue URL. `--references` writes `References …`
-instead, to link without closing. Custom body templates control their own
-links. Every issue is fetched and both templates finish before gh runs.
-
-linear itself never creates, moves or pushes a branch or bookmark. Without
-`-- --head`, gh uses the current git branch and in a terminal may offer to
-push it (or fork the repository) first; `-- --head <branch>` names a branch
-that is already pushed and turns that off. When gh cannot tell what to open
-the pull request from, its own error is shown.
-
-From jj, push a bookmark yourself first, then pass it with `-- --head`. Stop
-if a step fails. `@-` assumes `@` is an empty scratch change on top of the
-finished one; right after `issue jj start`, `@` is the described change, so
-run `jj new` first (or push `@`):
-
-```bash
-branch=$(linear issue view ENG-123 --json | jq -r .branchName)
-jj git push --named "$branch=@-"               # first push: creates the bookmark
-linear issue gh pr ENG-123 -- --head "$branch"
-```
-
-Later, `jj git push --bookmark "$branch"` updates the pull request. The
-bookmark follows a rewritten change on its own; after adding new commits on
-top, first run `jj bookmark move "$branch" --to @-`.
-
-Add `--remote <REMOTE>` to `jj git push` for a remote other than jj's
-default, and `-- --repo OWNER/REPO` to the pull request command when there is
-no git checkout (a non-colocated jj repository). For a fork, push there and
-pass `-- --repo upstream/project --head alice:topic`. `@jj` names the issues
-from `trunk()..@` whatever `--head` names.
+By default the body closes the issues on merge; `--references` links them
+without closing.
+linear never creates or pushes a branch: push it yourself and name it with
+`-- --head`.{% if not command_help %} Read `linear skill show issue gh pr` before opening one from jj
+or a fork.{% endif %}
 
 {% endblock %}'''
 
 skill_template = '''
 {% block content -%}
+{% if command_help -%}
 ### Create from a template
 
 ```bash
@@ -493,6 +500,12 @@ Explicit flags override the template's values, `--label` merges with its
 labels, and `--description` replaces its body. Document templates cannot be
 applied through the API.
 
+{% else -%}
+`linear template list --type issue --team ENG` shows the templates a team
+expects. Pass one to `issue create --template`, or a `--type project` one to
+`project create --template`. See `linear skill show template`.
+
+{% endif -%}
 {% endblock %}'''
 
 skill_issue_comment_add = '''
@@ -500,23 +513,20 @@ skill_issue_comment_add = '''
 ### Comment
 
 ```bash
+linear issue url ENG-124       # to mention another issue, put its URL in the body, not ENG-124
 linear issue comment add ENG-123 --body-file ./comment.md
+linear issue comment add ENG-123 --reply-to <COMMENT> --body-file ./reply.md
+linear issue comment add ENG-123 --attach ./screenshot.png    # shows the image inline
 ```
 
-### Attach an image so it shows inline
-
-```bash
-linear issue comment add ENG-123 --attach ./screenshot.png
-```
-
-This uploads the image and embeds it in a comment, where Linear renders it
-inline. `linear issue attach` creates a sidebar link instead and does not render
-the image.
+`linear issue attach` creates a sidebar link instead and does not render the
+image.
 
 {% endblock %}'''
 
 skill_issue_comment = '''
 {% block content -%}
+{% if command_help -%}
 ### Resolve or reopen comment threads
 
 ```bash
@@ -530,6 +540,12 @@ Name a thread by its top-level comment's ID; a reply's ID is refused. In
 `comment list --json`, `resolvedAt` is set only on a resolved thread's top-level
 comment, and a reply carries its thread's state in `parent.resolvedAt`.
 
+{% else -%}
+Find open comment threads with `linear issue comment list ENG-123 --unresolved`
+and close one with `linear issue comment resolve <COMMENT>`, naming its
+top-level comment. See `linear skill show issue comment`.
+
+{% endif -%}
 {% endblock %}'''
 
 skill_issue_archive = '''
@@ -550,6 +566,7 @@ archived issues vanish from `issue mine`, `issue query` and search unless
 
 skill_issue_delete = '''
 {% block content -%}
+{% if command_help -%}
 ### Several issues at once
 
 ```bash
@@ -557,10 +574,16 @@ linear issue delete --bulk ENG-123 ENG-124 ENG-125
 linear issue delete --bulk-file issues.txt     # one ID per line
 ```
 
+{% else -%}
+Several issues at once: `linear issue delete --bulk ENG-123 ENG-124`. `archive`
+and `unarchive` take `--bulk` too.
+
+{% endif -%}
 {% endblock %}'''
 
 skill_project = '''
 {% block content -%}
+{% if command_help -%}
 ### Projects, initiatives and labels
 
 ```bash
@@ -572,20 +595,38 @@ linear project update <ID> --add-label "Launch" --remove-label "Beta"
 linear project update <ID> --team ENG --team OPS          # replaces the whole set
 ```
 
+{% else -%}
+### Projects, initiatives and labels
+
+```bash
+linear project view <ID>
+linear project create --name "Q1 Work" --team ENG --initiative "Q1 Goals"
+linear project update <ID> --add-team OPS --remove-label "Beta"
+linear project-update create <ID> --health on-track --body-file ./update.md
+```
+
+{% endif -%}
 {% endblock %}'''
 
 skill_initiative = '''
 {% block content -%}
+{% if command_help -%}
 ```bash
 linear initiative list
 linear initiative view <ID>
 linear initiative add-project <INITIATIVE> <PROJECT>
 ```
 
+{% else -%}
+`linear initiative add-project <INITIATIVE> <PROJECT>` puts a project in an
+initiative.
+
+{% endif -%}
 {% endblock %}'''
 
 skill_label = '''
 {% block content -%}
+{% if command_help -%}
 ```bash
 linear label list --team ENG --json        # isGroup, groupType and parent
 linear label create --name Platform --group --group-type multi  # default is single
@@ -594,10 +635,16 @@ linear label list --parent Platform         # for team groups use --team on both
 linear label update Android --clear-parent  # detach all children before deleting a group
 ```
 
+{% else -%}
+Labels can be grouped; see `linear skill show label` before creating or changing
+a group.
+
+{% endif -%}
 {% endblock %}'''
 
 guide_markdown_rules = '''
 {% block content -%}
+{% if not command_help -%}
 ## Markdown bodies
 
 Write multi-line Markdown to a file and pass it with `--description-file`
@@ -605,28 +652,25 @@ Write multi-line Markdown to a file and pass it with `--description-file`
 `comment update`). Inline `--description` and `--body` are for one line of
 text; a shell-quoted multi-line value tends to arrive with literal `\n`.
 
-```bash no-check
-cat > "${TMPDIR:-/tmp}/description.md" <<'EOF'
-## Summary
+Write people and issues as bare Linear URLs, without link syntax or backticks:
 
-- First item
-- Second item
-EOF
+- A person: `https://linear.app/acme/profiles/someuser`, from the `url` field of
+  `linear team members ENG --json`. `@name` and `[Name](url)` stay plain text and
+  notify nobody.
+- An issue: `https://linear.app/acme/issue/ENG-123/fix-the-login`, as printed by
+  `linear issue url ENG-123`. Write "Blocked by" and that URL, not "Blocked by
+  ENG-123".
 
-linear issue create --title "My issue" --description-file "${TMPDIR:-/tmp}/description.md"
-```
+If the person is not in the issue's team, confirm with the user before
+searching the whole workspace with `linear user list --json`. Run
+`linear markdown` for collapsible sections and the full rules.
 
-The rules for mentions, issue references and collapsible sections, as
-`linear markdown` prints them:
-
-```text
-{{ markdown_rules }}
-```
-
+{% endif -%}
 {% endblock %}'''
 
 guide_exit_status = '''
 {% block content -%}
+{% if not command_help -%}
 ## Exit status
 
 The exit status says why a command failed, so there is no need to parse stderr.
@@ -636,6 +680,7 @@ After status 5, check whether a create or update took effect before retrying it.
 {{ exit_status }}
 ```
 
+{% endif -%}
 {% endblock %}'''
 
 guide_help_notes = '''
@@ -650,6 +695,7 @@ guide_help_notes = '''
   `linear api` runs no hooks and has no `--dry-run`.
 - Never run `linear hook trust` yourself; ask the user to. Pass
   `--skip-hook ID` only when the user asks.
+
 {% endblock %}'''
 
 skill_api = '''
@@ -663,16 +709,17 @@ guide_commands = '''
 {% block content -%}
 ## Commands
 
-Every command, with its one-line description. Run any of them with `--help`.
+The commands, by group. Run any of them with `--help`.
 
 ```text
-{{ commands }}
+{{ command_groups }}
 ```
 
 {% endblock %}'''
 
 guide_graphql = '''
 {% block content -%}
+{% if command_help -%}
 ## GraphQL fallback
 
 Check the schema for the types and fields you need:
@@ -717,6 +764,16 @@ linear auth token --header | curl -s -X POST https://api.linear.app/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "{ viewer { id } }"}'
 ```
+{% else -%}
+## GraphQL fallback
+
+```bash
+linear api 'query { viewer { id name email } }'
+```
+
+Read `linear skill show api` first: it covers the schema, variables and quoting.
+
+{% endif -%}
 {% endblock %}'''
 
 commit_description = '''{% block content %}{{ issue.identifier }} {{ issue.title }}

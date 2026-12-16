@@ -277,6 +277,7 @@ All guide values are strings. `guide` and `guide_targeted` render the full or ta
 |---|---|
 | `version` | Version of the installed `linear` binary. |
 | `commands` | Index of visible commands, with their paths and one-line descriptions. |
+| `command_groups` | The same commands by name only, one line per top-level command. |
 | `command_guidance` | Joined text of the selected nonempty command hooks. It is `""` while rendering those hooks. |
 | `command_help` | Selected command's long help in a Markdown section. It is `""` for the full guide. |
 | `markdown_rules` | The Markdown body rules printed by `linear markdown`. |
@@ -284,7 +285,15 @@ All guide values are strings. `guide` and `guide_targeted` render the full or ta
 
 `skill_markdown` is the command hook for `linear markdown`; the full Markdown-reference section uses `guide_markdown_rules`. General guide pieces are `guide_intro`, `guide_how_to_work`, `guide_common_tasks`, `guide_markdown_rules`, `guide_exit_status`, `guide_help_notes`, `guide_commands`, and `guide_graphql`. Command hooks use canonical command names joined with underscores, preserving hyphens: `issue gh pr` selects `skill_issue_gh_pull-request` because `pr` is an alias for `pull-request`.
 
-Ordinary `skill show` includes every nonempty effective command hook, including hooks that have no shipped prose. A targeted view includes global guidance, ancestor hooks, the selected command and its descendants, and selected-command help. For example, the parent `skill_issue_comment` applies to `skill show issue comment add`. Empty hooks add no headings.
+Ordinary `skill show` includes every nonempty effective command hook, including hooks that have no shipped prose. A targeted view includes ancestor hooks, the selected command and its descendants, and selected-command help. For example, the parent `skill_issue_comment` applies to `skill show issue comment add`. Empty hooks add no headings.
+
+Coding agents cut long command output: Claude Code shows only the first 2 KB of anything over 30,000 characters. Shipped templates therefore branch on `command_help`. The full guide gets the essentials, and a command's own page gets the detail:
+
+```jinja
+{% if command_help %}The detailed recipe.{% else %}One line, and a pointer to this page.{% endif %}
+```
+
+On a command's page, the shipped `guide_how_to_work`, `guide_markdown_rules` and `guide_exit_status` are empty, so reading several pages doesn't repeat them. Anything you add to those sections still appears on every page. Your own hooks always appear whole in both views. When they push the output past 28,000 characters, it opens with a warning that tells the agent how to read all of it; moving long advice for one command into an `{% if command_help %}` branch avoids that.
 
 ## Naming conventions
 

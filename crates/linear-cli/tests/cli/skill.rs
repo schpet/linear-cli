@@ -16,7 +16,7 @@ fn show_prints_the_guide_without_configuration_credentials_or_network() {
         ))
         .stdout_has("linear issue comment add ")
         .stdout_has("Exit status:")
-        .stdout_has("+++ [");
+        .stdout_has("linear markdown");
     assert_eq!(run.stderr, "", "{run}");
 }
 
@@ -992,6 +992,46 @@ fn command_hooks_preserve_long_user_preferences_verbatim() {
     );
     let run = Cli::new().run(&["skill", "show", "milestone", "update", "--config", &overlay]);
     run.success().stdout_has(&policy);
+}
+
+#[test]
+fn a_guide_preferences_make_too_long_says_how_to_read_it_and_keeps_them() {
+    let policy = format!("{}END OF POLICY", "full text\n".repeat(2_500));
+    let overlay = format!(
+        "templates.skill_milestone_update={}",
+        toml::Value::String(policy.clone())
+    );
+    let cli = Cli::new();
+    let guide = cli.run(&["skill", "show", "--config", &overlay]);
+    guide
+        .success()
+        .stdout_has("with all of its arguments")
+        .stdout_has("# Linear CLI")
+        .stdout_has(&policy);
+    assert!(
+        guide.stdout.starts_with("**This guide is "),
+        "tools keep the start of output they cut: {guide}"
+    );
+    let shipped = cli.run(&["skill", "show"]);
+    shipped.success();
+    assert!(shipped.stdout.starts_with("# Linear CLI"));
+}
+
+#[test]
+fn command_pages_keep_additions_to_the_shared_sections_they_leave_out() {
+    let cli = Cli::new().file(
+        "cwd/.linear.toml",
+        r#"
+[templates]
+guide_markdown_rules = '{% include "builtin/guide_markdown_rules" %}OUR MARKDOWN RULE'
+guide_exit_status = '{% extends "builtin/guide_exit_status" %}{% block content %}{{ super() }}OUR EXIT RULE{% endblock %}'
+"#,
+    );
+    let page = cli.run(&["skill", "show", "issue", "create"]);
+    page.success()
+        .stdout_has("\n\nOUR MARKDOWN RULE\n\nOUR EXIT RULE");
+    assert!(!page.stdout.contains("## Markdown bodies"), "{page}");
+    assert!(!page.stdout.contains("## Exit status"), "{page}");
 }
 
 #[test]
