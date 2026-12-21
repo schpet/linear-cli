@@ -129,3 +129,94 @@ fn the_digest_format_is_pinned() {
     }
     assert_ne!(super::digest(definition, &files), hex(&untagged.finalize()));
 }
+
+/// A canonical temporary directory holding `files`, whose parents are made.
+fn tree(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = fs::canonicalize(dir.path()).expect("canonical");
+    for (path, content) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        fs::write(path, content).expect("write");
+    }
+    (dir, root)
+}
+
+#[test]
+fn a_worktree_of_a_bare_repository_shares_its_decisions() {
+    let (_dir, root) = tree(&[
+        ("wt/.git", "gitdir: ../repo.git/worktrees/wt\n"),
+        ("repo.git/HEAD", ""),
+        ("repo.git/worktrees/wt/commondir", "../..\n"),
+        ("repo.git/worktrees/wt/gitdir", "../../../wt/.git\n"),
+    ]);
+    assert_eq!(main_checkout(&root.join("wt")), root.join("repo.git"));
+}
+
+/// Only the repository can say which directories are its worktrees.
+#[test]
+fn a_git_pointer_the_repository_does_not_return_is_ignored() {
+    let (_dir, root) = tree(&[
+        ("wt/.git", "gitdir: ../main/.git/worktrees/wt\n"),
+        ("main/.git/worktrees/wt/commondir", "../..\n"),
+        ("main/.git/worktrees/wt/gitdir", "../../../../wt/.git\n"),
+        // Names a real worktree's directory, which names `wt`.
+        ("copy/.git", "gitdir: ../main/.git/worktrees/wt\n"),
+        // Brings its own directory, which names the repository.
+        ("own/.git", "gitdir: worktrees/own\n"),
+        ("own/worktrees/own/commondir", "../../../main/.git\n"),
+        ("own/worktrees/own/gitdir", "../../.git\n"),
+        // Is registered only by files tracked in the main checkout.
+        ("tracked/.git", "gitdir: ../main/worktrees/tracked\n"),
+        ("main/HEAD", ""),
+        ("main/worktrees/tracked/commondir", "../..\n"),
+        ("main/worktrees/tracked/gitdir", "../../../tracked/.git\n"),
+        // A submodule's directory has neither pointer.
+        ("main/sub/.git", "gitdir: ../.git/modules/sub\n"),
+        ("main/.git/modules/sub/HEAD", ""),
+    ]);
+    assert_eq!(main_checkout(&root.join("wt")), root.join("main"));
+    for own in ["main", "copy", "own", "tracked", "main/sub"] {
+        assert_eq!(main_checkout(&root.join(own)), root.join(own), "{own}");
+    }
+}
+
+#[test]
+fn a_jj_workspace_shares_the_decisions_of_its_original() {
+    let (_dir, root) = tree(&[
+        ("main/.jj/repo/store/type", "git"),
+        // Newer versions of jj write a relative path.
+        ("relative/.jj/repo", "../../main/.jj/repo"),
+        // The original is colocated with a git worktree.
+        ("wt/.jj/repo/store/type", "git"),
+        ("wt/.git", "gitdir: ../git/.git/worktrees/wt\n"),
+        ("git/.git/worktrees/wt/commondir", "../..\n"),
+        ("git/.git/worktrees/wt/gitdir", "../../../../wt/.git\n"),
+        ("chained/.jj/repo", "../../wt/.jj/repo"),
+        // A git clone of a repository with a committed `.jj`.
+        ("clone/.git/HEAD", ""),
+        ("clone/.jj/repo", "../../main/.jj/repo"),
+        ("gone/.jj/repo", "../../removed/.jj/repo"),
+        // Names an added workspace rather than an original.
+        ("indirect/.jj/repo", "../../relative/.jj/repo"),
+    ]);
+    let absolute = root.join("absolute/.jj");
+    fs::create_dir_all(&absolute).expect("mkdir");
+    let repo = root.join("main/.jj/repo");
+    fs::write(absolute.join("repo"), repo.to_str().expect("UTF-8")).expect("write");
+    for (checkout, main) in [
+        ("main", "main"),
+        ("relative", "main"),
+        ("absolute", "main"),
+        ("chained", "git"),
+        ("clone", "clone"),
+        ("gone", "gone"),
+        ("indirect", "indirect"),
+    ] {
+        assert_eq!(
+            main_checkout(&root.join(checkout)),
+            root.join(main),
+            "{checkout}"
+        );
+    }
+}

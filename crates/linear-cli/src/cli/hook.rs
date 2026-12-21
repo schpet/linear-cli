@@ -15,8 +15,9 @@ pub enum HookCommand {
     ///
     /// Shows where the hook is declared, what it runs on and every file in
     /// its program's directory, then asks. The decision holds until any of
-    /// them changes. Global hooks are always trusted. This needs a
-    /// terminal: an agent must ask the user to run it.
+    /// them changes, in every git worktree and jj workspace of the
+    /// repository. Global hooks are always trusted. This needs a terminal:
+    /// an agent must ask the user to run it.
     Trust(HookTrust),
     /// Print the JSON Schema of the writes a hook reads and a rewrite prints
     ///

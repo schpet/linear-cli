@@ -15,6 +15,8 @@ use crate::platform::private_file;
 const MAX_FILES: usize = 1_000;
 /// The most bytes a bundle's files may hold together.
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// The most bytes a file naming a repository may hold.
+const MAX_POINTER_BYTES: u64 = 16 * 1024;
 
 use super::config::OWN_DIRECTORY_HINT;
 
@@ -123,13 +125,17 @@ impl Store {
             .strip_prefix(existing)
             .expect("an ancestor is a prefix");
         let dir = canonical(existing)?.join(rest);
-        if dir.starts_with(canonical(checkout)?) {
-            return Err(Error::new(format!(
-                "The hook trust store {} is inside the checkout {}",
-                shown(&dir),
-                shown(checkout)
-            ))
-            .with_hint("Set XDG_CONFIG_HOME or HOME to a directory outside the repository."));
+        // The project's files are in the main checkout as well.
+        let checkout = canonical(checkout)?;
+        for root in [main_checkout(&checkout), checkout] {
+            if dir.starts_with(&root) {
+                return Err(Error::new(format!(
+                    "The hook trust store {} is inside the checkout {}",
+                    shown(&dir),
+                    shown(&root)
+                ))
+                .with_hint("Set XDG_CONFIG_HOME or HOME to a directory outside the repository."));
+            }
         }
         Ok(())
     }
@@ -156,13 +162,15 @@ pub fn status(hook: &Hook, store: Option<&Store>) -> Result<Status> {
     }
 }
 
-/// The record's file name: a hash of the checkout, the declaring config, the
-/// ID and the digest.
+/// The record's file name: a hash of the main checkout, the declaring config
+/// as it would be there, the ID and the digest.
 fn key(checkout: &Path, config: &Path, id: &str, digest: &str) -> Result<String> {
+    let checkout = canonical(checkout)?;
+    let config = in_main_checkout(&canonical(config)?, &checkout)?;
     let mut hasher = Sha256::new();
     for part in [
-        canonical(checkout)?.as_os_str().as_encoded_bytes(),
-        canonical(config)?.as_os_str().as_encoded_bytes(),
+        main_checkout(&checkout).as_os_str().as_encoded_bytes(),
+        config.as_os_str().as_encoded_bytes(),
         id.as_bytes(),
         digest.as_bytes(),
     ] {
@@ -175,6 +183,71 @@ fn key(checkout: &Path, config: &Path, id: &str, digest: &str) -> Result<String>
 fn canonical(path: &Path) -> Result<PathBuf> {
     fs::canonicalize(path)
         .map_err(|error| Error::new(format!("Failed to resolve {}: {error}", shown(path))))
+}
+
+/// Where `path` would be if `checkout` were its repository's main checkout, so
+/// a decision holds in every git worktree and jj workspace of a repository. A
+/// path outside `checkout` stays as it is.
+fn in_main_checkout(path: &Path, checkout: &Path) -> Result<PathBuf> {
+    match path.strip_prefix(checkout) {
+        Ok(relative) => Ok(main_checkout(&canonical(checkout)?).join(relative)),
+        Err(_) => Ok(path.to_path_buf()),
+    }
+}
+
+/// The checkout whose trust decisions `checkout`, a canonical path, shares:
+/// the main one of a git worktree (the repository itself when that is bare),
+/// or the original workspace of a jj workspace. Anything else, a pointer that
+/// can't be followed included, is on its own.
+fn main_checkout(checkout: &Path) -> PathBuf {
+    // `.git` wins: a git clone can hold a committed `.jj`.
+    let is_git = fs::symlink_metadata(checkout.join(".git")).is_ok();
+    let origin = if is_git { None } else { jj_origin(checkout) };
+    let origin = origin.unwrap_or_else(|| checkout.to_path_buf());
+    git_main(&origin).unwrap_or(origin)
+}
+
+/// The main checkout or bare repository of the git worktree `checkout`, whose
+/// `.git` file names `<repository>/worktrees/<name>`. Anyone can write such a
+/// file, so that directory must name `checkout` back.
+fn git_main(checkout: &Path) -> Option<PathBuf> {
+    let dot_git = checkout.join(".git");
+    let worktree = pointer(&dot_git, "gitdir: ")?;
+    let common = pointer(&worktree.join("commondir"), "")?;
+    if pointer(&worktree.join("gitdir"), "")? != dot_git
+        || worktree.parent()? != common.join("worktrees")
+    {
+        return None;
+    }
+    if common.ends_with(".git") {
+        return common.parent().map(Path::to_path_buf);
+    }
+    // A checkout's own files can look like a bare repository's.
+    let bare = common.join("HEAD").is_file() && !common.join(".git").exists();
+    bare.then_some(common)
+}
+
+/// The original workspace of the jj workspace `checkout`, whose `.jj/repo` is
+/// a file naming the original's `.jj/repo` directory.
+fn jj_origin(checkout: &Path) -> Option<PathBuf> {
+    let repo = pointer(&checkout.join(".jj/repo"), "")?;
+    if !repo.is_dir() || !repo.ends_with(".jj/repo") {
+        return None;
+    }
+    repo.ancestors().nth(2).map(Path::to_path_buf)
+}
+
+/// The canonical path that `file` holds after `prefix`, relative to the
+/// file's directory.
+fn pointer(file: &Path, prefix: &str) -> Option<PathBuf> {
+    // Not a directory, a pipe that would block, or a file too big for a path.
+    let metadata = fs::metadata(file).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_POINTER_BYTES {
+        return None;
+    }
+    let content = fs::read_to_string(file).ok()?;
+    let path = content.strip_prefix(prefix)?.trim_end_matches(['\r', '\n']);
+    fs::canonicalize(file.parent()?.join(path)).ok()
 }
 
 /// Hashes `hook`'s definition and every file in its program's directory.
@@ -232,12 +305,16 @@ pub fn bundle(hook: &Hook) -> Result<Bundle> {
         });
     }
     let ops = hook.ops();
+    let named = match &hook.origin {
+        Origin::Project { checkout, .. } => in_main_checkout(program, checkout)?,
+        Origin::Global => program.clone(),
+    };
     let digest = digest(
         [
             hook.id.as_bytes(),
             ops.as_bytes(),
             hook.phase.name().as_bytes(),
-            program.as_os_str().as_encoded_bytes(),
+            named.as_os_str().as_encoded_bytes(),
         ],
         &contents,
     );

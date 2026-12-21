@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::issue_comment::file_upload;
+use crate::issue_vcs::git_setup;
 use crate::support::{Cli, MockLinear};
 use crate::team::resolved;
 
@@ -633,6 +634,70 @@ fn trust_follows_the_bundle_and_a_decline_is_noted_on_every_write() {
         .success()
         .stderr_has("Note: skipping hook lint, which was declined");
     assert!(!cli.path("home/lint.json").exists());
+}
+
+#[test]
+fn a_trust_decision_holds_in_every_worktree_of_the_repository() {
+    let api = MockLinear::start();
+    api.on("AddComment", created_comment())
+        .on("AddComment", created_comment());
+    let cli = Cli::for_api(&api)
+        .file(
+            "main/.linear.toml",
+            "[hooks.lint]\non = [\"comment.create\"]\ncheck = \"lint/run\"\n",
+        )
+        .script("main/lint/run", &saving("lint", "exit 0"));
+    let main = cli.path("main");
+    git_setup(&main, &["init", "-q", "-b", "main"]);
+    git_setup(&main, &["add", "."]);
+    git_setup(&main, &["commit", "-q", "-m", "first"]);
+    let add = comment_add(&[]);
+
+    // Approved in the main checkout, before the worktree exists.
+    let cli = cli.cwd("main");
+    trust(&cli, "lint");
+    git_setup(&main, &["worktree", "add", "-q", "../worktree"]);
+    let cli = cli.cwd("worktree");
+    cli.run(&add).success();
+    assert!(cli.path("home/lint.json").exists());
+
+    // Another clone decides for itself.
+    git_setup(&main, &["clone", "-q", ".", "../clone"]);
+    let cli = cli.cwd("clone");
+    cli.run(&add).failure().stderr_has("has not been trusted");
+
+    // A change asks again, and a decline in the worktree holds in the main
+    // checkout once it has the change too.
+    let cli = cli.file("worktree/lint/helper", "new").cwd("worktree");
+    cli.run(&add).failure().stderr_has("has not been trusted");
+    cli.run_tty(&["hook", "trust", "lint"], &[("Run this hook", "\x1b[B\r")])
+        .success();
+    let cli = cli.file("main/lint/helper", "new").cwd("main");
+    cli.run(&add)
+        .success()
+        .stderr_has("Note: skipping hook lint, which was declined");
+}
+
+/// A store in the main checkout is as reachable by the project as one in the
+/// worktree.
+#[test]
+fn a_trust_store_inside_the_main_checkout_is_refused_in_a_worktree() {
+    let cli = Cli::new()
+        .file(
+            "main/.linear.toml",
+            "[hooks.lint]\non = [\"comment.create\"]\ncheck = \"lint/run\"\n",
+        )
+        .script("main/lint/run", "exit 0");
+    let main = cli.path("main");
+    git_setup(&main, &["init", "-q", "-b", "main"]);
+    git_setup(&main, &["add", "."]);
+    git_setup(&main, &["commit", "-q", "-m", "first"]);
+    git_setup(&main, &["worktree", "add", "-q", "../worktree"]);
+    let inside = cli.path("main/.config").display().to_string();
+    let cli = cli.env("XDG_CONFIG_HOME", &inside).cwd("worktree");
+    cli.run_tty(&["hook", "trust", "lint"], &[("Run this hook", "\r")])
+        .failure()
+        .stdout_has("is inside the checkout");
 }
 
 #[test]
