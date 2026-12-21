@@ -2,15 +2,18 @@
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-21
+
 ### Added
 
-- `label` manages issue label groups. Create one with `label create --group`, list its labels with `label list --parent`, and use `label update` to rename a group, change its selection mode or move labels. To prevent accidental deletion of child labels, `label delete` requires groups to be empty.
+- `label` commands manage issue label groups: `label create --group`, `label list --parent`, and `label update` to rename or move labels. `label delete` refuses a group that still has labels
 
 ### Changed
 
-- `linear hook trust` decisions hold in every git worktree and jj workspace of a repository, instead of asking again in each. Decisions made before this in a git worktree or an added jj workspace, or anywhere on Windows, are asked once more ([#340](https://github.com/schpet/linear-cli/issues/340))
-- `linear skill show` is much shorter, so coding agents see all of it: Claude Code was showing only the first 2 KB of a guide made longer by preferences. Detailed recipes moved to each command's page, such as `linear skill show issue jj start`, and pages no longer repeat the sections they share. If your preferences still make the output too long, it opens with a warning that tells the agent how to read all of it. Custom guide templates can use the new `command_groups` field
-- The agent guide and the `--help` of commands that take Markdown now say outright that Linear's Markdown is not GitHub's, and correct the habits agents bring from it: `@name` mentions, bare issue IDs, `<details>` and a quoted `\n`
+- `linear hook trust` decisions apply to every git worktree and jj workspace of a repository. Some existing decisions, such as those made in a worktree, are asked once more ([#340](https://github.com/schpet/linear-cli/issues/340))
+- `linear skill show` is shorter, so coding agents see all of it. Detailed recipes moved to each command's page, such as `linear skill show issue jj start`
+- Custom guide templates can use `command_groups`
+- The agent guide and `--help` say how Linear's Markdown differs from GitHub's
 
 ## [4.2.2] - 2026-12-14
 
@@ -998,7 +1001,8 @@ Every `--json` output follows one rule. Lists are a JSON array of entities, with
 - adds a -t, --title flag to the `issue pr` command, allowing you to provide a PR title that is different than linear's issue title
 - allows linear issue identifiers to be passed in as arguments to the issue commands as an alternative to parsing the branch name, e.g. `linear issue show ABC-123`
 
-[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.2.2...HEAD
+[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/schpet/linear-cli/compare/v4.2.2...v4.3.0
 [4.2.2]: https://github.com/schpet/linear-cli/compare/v4.1.0...v4.2.2
 [4.1.0]: https://github.com/schpet/linear-cli/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/schpet/linear-cli/compare/v3.1.0...v4.0.0
