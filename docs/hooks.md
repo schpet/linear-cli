@@ -303,12 +303,12 @@ linear hook trust eng-intake
 It shows where the hook is defined, its operations, its program, the files it covers and their digest, then asks Approve or Decline. Esc cancels and records nothing. It needs a terminal and has no `--yes`: an agent should ask you to run it.
 
 - The digest covers the hook's definition and every file in the program's directory and below it: each file's relative path, whether it is executable, and its contents. Changing any of them means approving again. That's why each hook needs its own directory, and a program in the config file's directory is rejected. Symlinks and special files are errors, as are more than 1,000 files or 8 MiB.
-- Decisions are kept in `hook-trust/` in your linear config directory, never in the checkout, per checkout, config file, ID and digest. Another clone of the same repository asks again.
+- Decisions are kept in `hook-trust/` in your linear config directory, never in the checkout, per repository, config file, ID and digest. A decision holds in every git worktree and jj workspace of the repository, including ones created later. Another clone asks again.
 - A new or changed hook stops every command it applies to, with exit status 1 and a hint to ask you to run `linear hook trust <ID>`.
 - A declined hook is skipped, with a note on stderr each time.
 - `linear skill show` lists the configured hooks with their operations and trust state.
 
-The files are hashed just before the program runs. A file changed between the hash and the run, for example by a branch switch in the middle of a command, is not detected. Anything the program uses from outside its directory (tools on `PATH`, `node_modules` elsewhere, the network) is not covered.
+The files are hashed just before the program runs. A file changed between the hash and the run, for example by a branch switch in the middle of a command, is not detected. Anything the program uses from outside its directory (tools on `PATH`, `node_modules` elsewhere, the network) is not covered, and can differ between the worktrees that share a decision. `linear` takes a jj workspace's word for which repository it belongs to; a git worktree must also be registered in the repository.
 
 ## Skipping and previewing
 

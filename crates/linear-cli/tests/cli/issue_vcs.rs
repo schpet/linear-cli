@@ -685,7 +685,7 @@ fn real_git(cli: Cli) -> Cli {
 }
 
 /// Runs the real git in `dir` to set up a repository for a test.
-fn git_setup(dir: &std::path::Path, args: &[&str]) {
+pub fn git_setup(dir: &std::path::Path, args: &[&str]) {
     let status = std::process::Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(args)
