@@ -1,6 +1,6 @@
 use super::{
     GraphQlRequest, ResponseError, body_names_authentication_error, graphql_failure,
-    graphql_message, parse_response,
+    graphql_message, names_missing_entity_type, parse_response,
 };
 use crate::error::Failure;
 use crate::graphql::operations::agent_session::GetAgentSessionDetails;
@@ -303,4 +303,17 @@ fn a_raw_body_names_an_authentication_error_only_in_its_errors() {
     ));
     assert!(!names(serde_json::json!(["AUTHENTICATION_ERROR"])));
     assert!(!body_names_authentication_error(b"AUTHENTICATION_ERROR"));
+}
+
+/// Linear words a missing release note unlike any other missing entity.
+#[test]
+fn a_missing_release_note_is_recognised_by_its_own_wording() {
+    let body = r#"{"data":null,"errors":[{"message":"not found","path":["releaseNote"],"extensions":{"code":"INPUT_ERROR","userPresentableMessage":"Release note not found."}}]}"#;
+    let error = parse_response::<UpdateIssue>(body.as_bytes()).expect_err("errors");
+    let ResponseError::GraphQl { errors, .. } = error else {
+        panic!("expected GraphQl, got {error:?}");
+    };
+    assert_eq!(graphql_failure(&errors), Some(Failure::NotFound));
+    assert!(names_missing_entity_type(&errors[0], "ReleaseNote"));
+    assert!(!names_missing_entity_type(&errors[0], "Release"));
 }

@@ -1,5 +1,6 @@
 //! One module per command group; shared command helpers alongside.
 pub mod api;
+pub mod attachment;
 pub mod auth;
 pub mod bulk;
 pub mod color;
@@ -21,11 +22,13 @@ pub mod json;
 pub mod label;
 pub mod lookup_prompt;
 pub mod milestone;
+pub mod notification;
 pub mod outcome;
 pub mod project;
 pub mod project_update;
 pub mod prosemirror;
 pub mod relative_time;
+pub mod release_note;
 pub mod schema;
 pub mod skill;
 pub mod status_update;

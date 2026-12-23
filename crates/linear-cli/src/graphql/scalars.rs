@@ -40,6 +40,20 @@ impl Serialize for DateTime {
 
 cynic::impl_scalar!(DateTime, schema::DateTime);
 
+impl schemars::JsonSchema for DateTime {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "DateTime".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "description": "A date-time, like 2026-01-31T09:00:00.000Z" })
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+}
+
 /// ISO 8601 date-time or duration, kept as the exact wire string.
 #[derive(cynic::Scalar, Clone, Debug, PartialEq, Eq)]
 #[cynic(graphql_type = "DateTimeOrDuration")]

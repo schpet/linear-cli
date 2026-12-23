@@ -173,6 +173,8 @@ Every operation can be checked. A rewrite can change any field of `input` on a `
 | `issue-relation.create`, `issue-relation.delete` | `issue relation add`, `issue relation delete` |
 | `attachment.create` | `issue attach` |
 | `attachment.link` | `issue link` |
+| `attachment.update` | `attachment update` |
+| `attachment.delete` | `attachment delete`, once per attachment |
 | `file.upload` | every file uploaded: `issue attach`, `issue comment add --attach` |
 | `document.create`, `document.update` | `document create`, `document update` |
 | `document.delete` | `document delete`, once per document |
@@ -186,6 +188,9 @@ Every operation can be checked. A rewrite can change any field of `input` on a `
 | `initiative-update.create`, `initiative-update.update` | `initiative-update create`, `initiative-update update` |
 | `label.create`, `label.update`, `label.delete` | `label create`, `label update`, `label delete` |
 | `team.create`, `team.delete` | `team create`, `team delete` |
+| `release-note.create`, `release-note.update`, `release-note.delete` | the `release-note` commands of the same names |
+| `notification.update` | `notification read`, `notification unread`, `notification snooze`, `notification unsnooze`, once per notification |
+| `notification.archive`, `notification.unarchive` | `notification archive`, `notification unarchive`, once per notification |
 
 - A command proposes only the writes it will send. When it leaves something as it is, for example `issue start` on an issue that is already started, `initiative archive` on an archived initiative, or `project update` with the initiatives a project already has, there is no write, so no hook runs and none needs to be trusted; with `--dry-run` the command prints nothing on stdout and says so on stderr when it proposes nothing.
 - `issue git start` and `issue jj start` run the hooks before they create or check out the branch or change, so a refusal leaves your repository as it was.

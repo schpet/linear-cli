@@ -164,6 +164,24 @@ pub fn milestone_id(value: &str) -> Result<String, String> {
     )
 }
 
+/// An attachment's UUID, checked before any config is read.
+pub fn attachment_id(value: &str) -> Result<String, String> {
+    uuid(
+        value,
+        "an attachment UUID",
+        "not an attachment UUID; pass the `id` that `linear attachment list <issue>` prints",
+    )
+}
+
+/// A notification's UUID, checked before any config is read.
+pub fn notification_id(value: &str) -> Result<String, String> {
+    uuid(
+        value,
+        "a notification UUID",
+        "not a notification UUID; pass the `id` that `linear notification list` prints",
+    )
+}
+
 /// `value` when it is a UUID. A Linear URL is explained as one the command
 /// does not take, asking for `wanted`; anything else fails with `otherwise`.
 fn uuid(value: &str, wanted: &str, otherwise: &str) -> Result<String, String> {

@@ -122,6 +122,7 @@ fn the_guide_and_writing_pages_correct_markdown_habits() {
         "issue comment add",
         "issue comment update",
         "document create",
+        "release-note create",
         "project-update create",
     ];
     for text in pages.map(page).into_iter().chain([rendered()]) {
@@ -379,7 +380,9 @@ fn every_example_in_the_guide_parses() {
         let words = shell_words(&example)
             .into_iter()
             .map(|word| match word.as_str() {
-                "<COMMENT>" | "<REPLY>" => "00000000-0000-4000-8000-000000000000".to_owned(),
+                "<COMMENT>" | "<REPLY>" | "<ATTACHMENT>" | "<NOTIFICATION>" => {
+                    "00000000-0000-4000-8000-000000000000".to_owned()
+                }
                 _ => word,
             });
         let matches = root

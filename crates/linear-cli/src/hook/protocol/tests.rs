@@ -12,7 +12,7 @@ use crate::graphql::operations::comment::{AddComment, CommentCreateInput};
 use crate::graphql::operations::issue::{
     CreateIssue, IssueCreateInput, IssueUpdateInput, SlaDayCountType, UpdateIssue,
 };
-use crate::graphql::scalars::{Json, TimelessDate};
+use crate::graphql::scalars::{DateTime, Json, TimelessDate};
 
 #[derive(Clone, Copy)]
 enum Fill {
@@ -128,6 +128,56 @@ fn comment(fill: Fill) -> AddCommentVariables {
     }
 }
 
+fn attachment_update(fill: Fill) -> UpdateAttachmentVariables {
+    UpdateAttachmentVariables {
+        id: "attachment".to_owned(),
+        input: AttachmentUpdateInput {
+            title: "Spec".to_owned(),
+            subtitle: edit(fill, "v2".to_owned()),
+        },
+    }
+}
+
+fn notification_update(fill: Fill) -> UpdateNotificationVariables {
+    let time = DateTime(date().0.and_time(chrono::NaiveTime::MIN).and_utc());
+    UpdateNotificationVariables {
+        id: "notification".to_owned(),
+        input: NotificationUpdateInput {
+            read_at: edit(fill, time),
+            snoozed_until_at: edit(fill, time),
+        },
+    }
+}
+
+/// Every field, though a note covers either listed releases or a range.
+fn release_note_create(fill: Fill) -> CreateReleaseNoteVariables {
+    let s = |value: &str| matches!(fill, Fill::Set).then(|| value.to_owned());
+    CreateReleaseNoteVariables {
+        input: ReleaseNoteCreateInput {
+            pipeline_id: "pipeline".to_owned(),
+            title: s("title"),
+            content: s("text"),
+            release_ids: list(fill),
+            range_from_release_id: s("oldest"),
+            range_to_release_id: s("newest"),
+        },
+    }
+}
+
+fn release_note_update(fill: Fill) -> UpdateReleaseNoteVariables {
+    let s = |value: &str| matches!(fill, Fill::Set).then(|| value.to_owned());
+    UpdateReleaseNoteVariables {
+        id: "note".to_owned(),
+        input: ReleaseNoteUpdateInput {
+            title: s("title"),
+            content: s("text"),
+            release_ids: list(fill),
+            range_from_release_id: s("oldest"),
+            range_to_release_id: s("newest"),
+        },
+    }
+}
+
 fn input<M: Covered>(variables: &M::Variables) -> serde_json::Map<String, Value> {
     let envelope = serde_json::to_value(Envelope::new(M::write(variables, None))).expect("encodes");
     let Value::Object(input) = envelope["input"].clone() else {
@@ -204,6 +254,10 @@ fn input_schemas_match_what_the_cli_sends() {
     matches_serialization::<UpdateIssue>("IssueUpdateInput", update);
     matches_serialization::<UpdateIssueLabel>("IssueLabelUpdateInput", label_update);
     matches_serialization::<AddComment>("CommentCreateInput", comment);
+    matches_serialization::<UpdateAttachment>("AttachmentUpdateInput", attachment_update);
+    matches_serialization::<UpdateNotification>("NotificationUpdateInput", notification_update);
+    matches_serialization::<CreateReleaseNote>("ReleaseNoteCreateInput", release_note_create);
+    matches_serialization::<UpdateReleaseNote>("ReleaseNoteUpdateInput", release_note_update);
 }
 
 fn op_of<M: Covered>(variables: &M::Variables) {
@@ -347,6 +401,10 @@ fn a_rewrite_keeps_every_field_it_does_not_change() {
     keeps::<UpdateIssue>(update);
     keeps::<UpdateIssueLabel>(label_update);
     keeps::<AddComment>(comment);
+    keeps::<UpdateAttachment>(attachment_update);
+    keeps::<UpdateNotification>(notification_update);
+    keeps::<CreateReleaseNote>(release_note_create);
+    keeps::<UpdateReleaseNote>(release_note_update);
 }
 
 /// A rewrite changes, adds and removes values, on an update leaving alone,

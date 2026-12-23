@@ -109,7 +109,10 @@ fn releases(nodes: Value, end_cursor: Value) -> Value {
 #[test]
 fn list_by_release_counts_a_release_on_two_pages_once() {
     const RELEASE_ID: &str = "00000000-0000-4000-9000-000000000060";
-    let release = json!({ "id": RELEASE_ID, "name": "Summer", "version": "2026.8" });
+    let pipeline = json!({ "id": "pipeline-1", "name": "Mobile App" });
+    let release = json!({
+        "id": RELEASE_ID, "name": "Summer", "version": "2026.8", "pipeline": pipeline
+    });
     let api = MockLinear::start();
     api.on("ResolveReleases", releases(json!([release]), json!("next")))
         .on("ResolveReleases", releases(json!([release]), Value::Null))
@@ -133,8 +136,14 @@ fn list_by_an_ambiguous_release_lists_the_matches() {
         "ResolveReleases",
         releases(
             json!([
-                { "id": "release-1", "name": "Summer", "version": "2026.8" },
-                { "id": "release-2", "name": "2026.8", "version": null },
+                {
+                    "id": "release-1", "name": "Summer", "version": "2026.8",
+                    "pipeline": { "id": "pipeline-1", "name": "Mobile App" }
+                },
+                {
+                    "id": "release-2", "name": "2026.8", "version": null,
+                    "pipeline": { "id": "pipeline-2", "name": "Website" }
+                },
             ]),
             Value::Null,
         ),
@@ -142,8 +151,12 @@ fn list_by_an_ambiguous_release_lists_the_matches() {
     Cli::for_api(&api)
         .run(&["document", "list", "--release", "2026.8"])
         .failure()
-        .stderr_has("Release \"2026.8\" is ambiguous; it matches:\n  Summer (2026.8) — release-1\n  2026.8 — release-2")
+        .stderr_has("Release \"2026.8\" is ambiguous; it matches:\n  Summer (2026.8) in Mobile App: release-1\n  2026.8 in Website: release-2")
         .stderr_has("Pass the release UUID instead.");
+    assert_eq!(
+        api.variables("ResolveReleases"),
+        json!({ "input": "2026.8", "first": 100, "after": null })
+    );
 }
 
 #[test]

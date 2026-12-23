@@ -14,6 +14,9 @@ use serde::de::DeserializeOwned;
 use serde::de::value::MapDeserializer;
 use serde_json::{Map, Value};
 
+use crate::graphql::operations::attachment::{
+    AttachmentUpdateInput, DeleteAttachment, UpdateAttachment, UpdateAttachmentVariables,
+};
 use crate::graphql::operations::comment::{
     AddComment, AddCommentVariables, CommentCreateInput, CommentUpdateInput, DeleteComment,
     DeleteCommentVariables, GetCommentVariables, ResolveComment, ResolveCommentVariables,
@@ -45,9 +48,17 @@ use crate::graphql::operations::milestone::{
     DeleteProjectMilestoneVariables, ProjectMilestoneCreateInput, ProjectMilestoneUpdateInput,
     UpdateProjectMilestone, UpdateProjectMilestoneVariables,
 };
+use crate::graphql::operations::notification::{
+    ArchiveNotification, NotificationUpdateInput, UnarchiveNotification, UpdateNotification,
+    UpdateNotificationVariables,
+};
 use crate::graphql::operations::project::{
     CreateProject, CreateProjectVariables, DeleteProject, DeleteProjectVariables,
     ProjectCreateInput, ProjectUpdateInput, UpdateProject, UpdateProjectVariables,
+};
+use crate::graphql::operations::release_note::{
+    CreateReleaseNote, CreateReleaseNoteVariables, DeleteReleaseNote, ReleaseNoteCreateInput,
+    ReleaseNoteUpdateInput, UpdateReleaseNote, UpdateReleaseNoteVariables,
 };
 use crate::graphql::operations::status_update::{
     CreateInitiativeUpdate, CreateProjectUpdate, InitiativeEditInput, InitiativeEditVariables,
@@ -206,6 +217,14 @@ covered!(UpdateIssueLabel => LabelUpdate, UpdateIssueLabelVariables, id);
 covered_by_id!(DeleteIssueLabel => LabelDelete, IdVariables);
 covered!(CreateTeam => TeamCreate, CreateTeamVariables);
 covered_by_id!(DeleteTeam => TeamDelete, IdVariables);
+covered!(UpdateAttachment => AttachmentUpdate, UpdateAttachmentVariables, id);
+covered_by_id!(DeleteAttachment => AttachmentDelete, IdVariables);
+covered!(UpdateNotification => NotificationUpdate, UpdateNotificationVariables, id);
+covered_by_id!(ArchiveNotification => NotificationArchive, IdVariables);
+covered_by_id!(UnarchiveNotification => NotificationUnarchive, IdVariables);
+covered!(CreateReleaseNote => ReleaseNoteCreate, CreateReleaseNoteVariables);
+covered!(UpdateReleaseNote => ReleaseNoteUpdate, UpdateReleaseNoteVariables, id);
+covered_by_id!(DeleteReleaseNote => ReleaseNoteDelete, IdVariables);
 
 /// `{"v":1,"op":…,"workspace":…}`, then `id` when the write acts on
 /// something that exists, then `input`. The CLI owns these names and their
@@ -546,6 +565,60 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
+    /// Can be rewritten.
+    AttachmentUpdate = "attachment.update" {
+        /// The attachment's UUID
+        id: String,
+        /// The fields to change
+        input: AttachmentUpdateInput,
+    }
+    /// Check only.
+    AttachmentDelete = "attachment.delete" {
+        /// The attachment's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
+    /// Can be rewritten. Marking read or unread, snoozing and ending a snooze are all this.
+    NotificationUpdate = "notification.update" {
+        /// The notification's UUID
+        id: String,
+        /// The fields to change
+        input: NotificationUpdateInput,
+    }
+    /// Check only.
+    NotificationArchive = "notification.archive" {
+        /// The notification's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
+    /// Check only.
+    NotificationUnarchive = "notification.unarchive" {
+        /// The notification's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
+    /// Can be rewritten.
+    ReleaseNoteCreate = "release-note.create" {
+        /// The release note to create
+        input: ReleaseNoteCreateInput,
+    }
+    /// Can be rewritten.
+    ReleaseNoteUpdate = "release-note.update" {
+        /// The release note's UUID
+        id: String,
+        /// The fields to change
+        input: ReleaseNoteUpdateInput,
+    }
+    /// Check only.
+    ReleaseNoteDelete = "release-note.delete" {
+        /// The release note's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
 }
 
 /// The `input` of a write that only names its target.
@@ -748,6 +821,14 @@ pub fn rewritable(op: Op) -> bool {
         Op::LabelDelete => bound::<DeleteIssueLabel>(op),
         Op::TeamCreate => bound::<CreateTeam>(op),
         Op::TeamDelete => bound::<DeleteTeam>(op),
+        Op::AttachmentUpdate => bound::<UpdateAttachment>(op),
+        Op::AttachmentDelete => bound::<DeleteAttachment>(op),
+        Op::NotificationUpdate => bound::<UpdateNotification>(op),
+        Op::NotificationArchive => bound::<ArchiveNotification>(op),
+        Op::NotificationUnarchive => bound::<UnarchiveNotification>(op),
+        Op::ReleaseNoteCreate => bound::<CreateReleaseNote>(op),
+        Op::ReleaseNoteUpdate => bound::<UpdateReleaseNote>(op),
+        Op::ReleaseNoteDelete => bound::<DeleteReleaseNote>(op),
     }
 }
 

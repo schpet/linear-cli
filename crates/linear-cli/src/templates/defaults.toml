@@ -262,8 +262,6 @@ guide_how_to_work = '''
   asks for one, pass `--team`; `linear team list` shows the teams.
 - A set flag such as `--team` or `--label` replaces the whole set and cannot be
   combined with that set's `--add-*` and `--remove-*` flags.
-- `linear config check` validates settings and templates without login or
-  network.
 
 {% endif -%}
 {% endblock %}'''
@@ -346,8 +344,7 @@ linear issue mine --state started --sort priority
   in Linear config to use a named row with `--format`.
 
 {% else -%}
-`linear issue mine` lists your own issues. Use `issue query` for anything
-scoped to other people or to a whole team or project.
+`linear issue mine` lists your own issues.
 
 {% endif -%}
 {% endblock %}'''
@@ -364,8 +361,9 @@ linear issue url ENG-123           # print just the URL
 ```
 
 `issue view --json` prints an object for one issue and an array when several
-are named. If any of them cannot be fetched, the command fails and prints none.
+are named.
 {% if command_help -%}
+If any of them cannot be fetched, the command fails and prints none.
 Under the state, the view lists unfinished issues it is `Blocked by:` and
 `Blocks:`. JSON has all relations: `inverseRelations` (other side `issue`) and
 `relations` (`relatedIssue`). A `blocks` relation is current while the blocking
@@ -460,9 +458,8 @@ only. When unsure what a reference stands for, run `linear issue id` with it
 first and pass the IDs it prints. In PowerShell, quote them: `'@git'`.
 
 {% else -%}
-`@git` and `@jj` stand for the issues of the current branch or change wherever a
-command takes an issue. `linear issue id @jj` prints what one stands for; see
-`linear skill show issue id`.
+As an ID, `@git` is the git branch's issue and `@jj` the jj change's issues.
+`linear issue id @git` or `@jj` prints its own; see `linear skill show issue id`.
 
 {% endif -%}
 {% endblock %}'''
@@ -515,7 +512,6 @@ skill_issue_comment_add = '''
 ### Comment
 
 ```bash
-linear issue url ENG-124       # to mention another issue, put its URL in the body, not ENG-124
 linear issue comment add ENG-123 --body-file ./comment.md
 linear issue comment add ENG-123 --reply-to <COMMENT> --body-file ./reply.md
 linear issue comment add ENG-123 --attach ./screenshot.png    # shows the image inline
@@ -579,6 +575,102 @@ linear issue delete --bulk-file issues.txt     # one ID per line
 {% else -%}
 Several issues at once: `linear issue delete --bulk ENG-123 ENG-124`. `archive`
 and `unarchive` take `--bulk` too.
+
+{% endif -%}
+{% endblock %}'''
+
+skill_attachment = '''
+{% block content -%}
+{% if command_help -%}
+### Attachments in an issue's sidebar
+
+```bash
+linear attachment list ENG-123                      # links and files, with their IDs
+linear attachment list ENG-123 --json               # also the metadata and who added each
+linear attachment update <ATTACHMENT> --title "Final spec"
+linear attachment update <ATTACHMENT> --clear-subtitle
+linear attachment delete <ATTACHMENT> --yes
+linear attachment delete --bulk-file ids.txt --yes  # several, one ID per line; or --bulk-stdin
+```
+
+- `linear issue attach ENG-123 ./spec.pdf` adds a file and
+  `linear issue link ENG-123 <URL>` adds a link.
+- `linear attachment list` prints the ID these commands take. Not every file is
+  an attachment: one shown inside an issue's text or a comment goes when you
+  edit that text.
+- No command brings a deleted attachment back, so delete only what the user
+  named. `--dry-run` shows what would be deleted.
+
+{% else -%}
+`linear attachment list ENG-123` shows the links and files in an issue's
+sidebar; `linear attachment delete <ATTACHMENT>` removes one.
+
+{% endif -%}
+{% endblock %}'''
+
+skill_release-note = '''
+{% block content -%}
+{% if command_help -%}
+### Release notes
+
+```bash
+linear release-note list --pipeline "Mobile App"
+linear release-note view <SLUG>                     # the note and the releases it covers
+linear release-note view <SLUG> --raw               # only its Markdown
+linear release-note create --pipeline "Mobile App" --release 1.4 \
+  --title "Spring release" --content-file ./notes.md
+linear release-note create --pipeline "Mobile App" --from-release 1.2 --to-release 1.4
+linear release-note update <SLUG> --content-file ./notes.md
+linear release-note delete <SLUG> --yes
+```
+
+- A note belongs to one release pipeline and covers either the releases you
+  list with `--release` or a range, never both. A release is its ID, name or
+  version, looked up in the note's pipeline. `list --release` without
+  `--pipeline` looks in all of them: when two share a version, pass the ID.
+- A range takes every release created from the first to the last. It follows
+  creation date, not version order, so a 1.3.1 made after 1.4 falls outside
+  1.2 to 1.4.
+- `update` replaces what you pass: `--content-file` the whole text, `--release`
+  the whole list of releases. To change part of the text, start from
+  `view --raw`.
+- Without text, Linear may write the note itself. It is ready once
+  `generationStatus` in `view --json` is no longer `pending`.
+- An unknown `--pipeline` fails with the names of the pipelines there are.
+
+{% else -%}
+`linear release-note create --pipeline "Mobile App" --release 1.4` writes release
+notes. Read `linear skill show release-note` first.
+
+{% endif -%}
+{% endblock %}'''
+
+skill_notification = '''
+{% block content -%}
+{% if command_help -%}
+### The user's inbox
+
+```bash
+linear notification list --unread
+linear notification list --unread --json            # `url` is what each one is about
+linear notification read <NOTIFICATION>
+linear notification read --bulk-file ids.txt        # several, one ID per line; or --bulk-stdin
+linear notification snooze <NOTIFICATION> --until 2099-01-31T09:00:00Z
+linear notification archive <NOTIFICATION>
+```
+
+- This is the inbox of the person who is logged in, and reading it changes
+  nothing. Mark, snooze or archive a notification only when they ask for it:
+  they may be using the unread ones as a list of things to do.
+- Nothing asks for confirmation. `unread`, `unsnooze` and `unarchive` reverse
+  `read`, `snooze` and `archive`, but do not bring back an earlier read or
+  snooze time.
+- A date alone in `--until` means midnight UTC.
+- For a notification about an issue, pass its `url` to `linear issue view`.
+
+{% else -%}
+`linear notification list --unread` shows the user's inbox; see
+`linear skill show notification`.
 
 {% endif -%}
 {% endblock %}'''
@@ -698,8 +790,6 @@ guide_help_notes = '''
 {% block content -%}
 ## Things help does not make obvious
 
-- `--no-pager` exists only on `issue mine`, `issue query`, `issue view`,
-  `issue history` and `project view`. Other commands reject it.
 - Exit status 6: a configured pre-write hook refused the write; fix it as the
   message says. `--dry-run` on any write command prints the write as JSON
   without sending it, one object per write, and asks for no confirmation.

@@ -221,6 +221,22 @@ linear issue attach ENG-123 ./screenshot.png --public           # public image U
 linear issue comment add ENG-123 -a ./screenshot.png --public   # public image URL
 ```
 
+### attachment commands
+
+the links and files in an issue's sidebar. add one with `linear issue attach` or `linear issue link`, then:
+
+```bash
+linear attachment list ENG-123                      # ids, titles and urls
+linear attachment list ENG-123 --json               # as JSON, with metadata and who added each
+linear attachment update <attachmentId> --title "Final spec"  # rename one
+linear attachment update <attachmentId> --clear-subtitle      # drop its subtitle
+linear attachment delete <attachmentId>             # delete one, after asking
+linear attachment delete --bulk <id1> <id2> --yes   # delete several without asking
+linear attachment list ENG-123 --json | jq -r '.[].id' | linear attachment delete --bulk-stdin --yes  # delete all of them
+```
+
+a file shown inside an issue's text or a comment is not an attachment, so it isn't listed here.
+
 ### team commands
 
 ```bash
@@ -239,6 +255,20 @@ linear team autolinks  # configure GitHub repository autolinks for Linear issues
 linear user list        # list everyone in the workspace
 linear user list --all  # include deactivated members
 linear user list --json # machine-readable output
+```
+
+### notification commands
+
+your own inbox. nothing here asks for confirmation. each one has an opposite, but it only goes so far: once it's cleared or replaced, the old snooze time or read time is gone.
+
+```bash
+linear notification list                            # newest first, 50 at a time
+linear notification list --unread                   # only what you haven't read
+linear notification list --unread --limit all --json  # all of it, as JSON
+linear notification read <notificationId>           # mark as read, or `unread`
+linear notification snooze <notificationId> --until 2099-01-31  # hide it until then, or `unsnooze`
+linear notification archive <notificationId>        # archive, or `unarchive`
+linear notification read --bulk <id1> <id2>         # several at once, also --bulk-file and --bulk-stdin
 ```
 
 ### project commands
@@ -356,6 +386,29 @@ linear document delete --bulk <slug1> <slug2>   # bulk delete
 ```
 
 content updates are refused by default when a document has active inline Linear comments, because replacing markdown can detach or hide those anchors. top-level document comments do not block updates. review the inline comment first, then rerun with `--force` if you intentionally want to replace the content anyway.
+
+### release note commands
+
+release notes belong to a release pipeline and cover one or more of its releases.
+
+```bash
+linear release-note list                            # newest first, 50 at a time
+linear release-note list --pipeline "Mobile App"    # one pipeline's (UUID, slug, or name)
+linear release-note list --release 1.4              # the ones covering a release (UUID, name, or version)
+linear release-note view <slug>                     # the note and the releases it covers
+linear release-note view <slug> --raw               # only the markdown
+linear release-note view <slug> --web               # open in browser
+
+# create one for listed releases, or for a range. a range goes by creation date, not version order.
+# leave the text out and linear may write it for you
+linear release-note create --pipeline "Mobile App" --release 1.4 --title "Spring release" --content-file ./notes.md
+linear release-note create --pipeline "Mobile App" --release 1.3 --release 1.4
+linear release-note create --pipeline "Mobile App" --from-release 1.2 --to-release 1.4
+
+linear release-note update <slug> --title "Summer release"
+linear release-note update <slug> --content-file ./notes.md  # replaces the whole text
+linear release-note delete <slug>                   # delete one, after asking
+```
 
 ### template commands
 

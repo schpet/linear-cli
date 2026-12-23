@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- `attachment list`, `attachment update` and `attachment delete` manage the links and files in an issue's sidebar. `delete` takes `--bulk`
+- `release-note list`, `view`, `create`, `update` and `delete` manage the notes of release pipelines, for listed releases or a range
+- `notification list`, `read`, `unread`, `snooze`, `unsnooze`, `archive` and `unarchive` work through your inbox, one notification or several with `--bulk`
+- Pre-write hooks run on the new writes: `attachment.update`, `attachment.delete`, `release-note.create`, `release-note.update`, `release-note.delete`, `notification.update`, `notification.archive` and `notification.unarchive`
+
+### Changed
+
+- An ambiguous `document --release` names the pipeline of each match
+- The agent guide no longer says that only five commands take `--no-pager`, which was out of date
+
 ## [4.3.1] - 2026-12-23
 
 ### Fixed

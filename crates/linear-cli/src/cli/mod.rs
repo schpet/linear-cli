@@ -8,6 +8,7 @@ use values::NonBlank;
 
 pub(crate) use limit::Limit;
 pub(crate) mod api;
+pub(crate) mod attachment;
 pub(crate) mod auth;
 pub(crate) mod completions;
 pub(crate) mod config;
@@ -21,8 +22,10 @@ pub(crate) mod label;
 mod limit;
 pub(crate) mod markdown;
 pub(crate) mod milestone;
+pub(crate) mod notification;
 pub(crate) mod project;
 pub(crate) mod project_update;
+pub(crate) mod release_note;
 pub(crate) mod schema;
 pub(crate) mod skill;
 pub(crate) mod team;
@@ -144,6 +147,10 @@ pub enum RootCommand {
     /// Manage issues
     #[command(alias = "i")]
     Issue(issue::Issue),
+    /// List, update and delete issue attachments
+    ///
+    /// Add one with `linear issue attach` or `linear issue link`.
+    Attachment(attachment::Attachment),
     /// Manage projects
     #[command(alias = "p")]
     Project(project::Project),
@@ -165,6 +172,8 @@ pub enum RootCommand {
     /// Manage documents
     #[command(aliases = ["docs", "doc"])]
     Document(document::Document),
+    /// Manage release notes
+    ReleaseNote(release_note::ReleaseNote),
     /// Manage issue labels and groups
     #[command(alias = "l")]
     Label(label::Label),
@@ -179,6 +188,8 @@ pub enum RootCommand {
     /// List workspace members
     #[command(alias = "u")]
     User(user::User),
+    /// Read, snooze and archive the notifications in your inbox
+    Notification(notification::Notification),
     /// Log in to workspaces and manage their credentials
     Auth(auth::Auth),
     /// Trust project pre-write hooks, programs that check or rewrite writes before they are sent

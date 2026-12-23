@@ -5,6 +5,7 @@
 mod support;
 
 mod api;
+mod attachment;
 mod auth;
 mod config;
 mod cycle;
@@ -25,10 +26,12 @@ mod label;
 mod milestone;
 mod misc;
 mod network;
+mod notification;
 mod oauth;
 mod oauth_login;
 mod project;
 mod prompting;
+mod release_note;
 mod skill;
 mod status_update;
 mod team;
