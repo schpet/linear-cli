@@ -515,7 +515,7 @@ linear initiative comment list "Platform"
 linear initiative comment add "Platform" --body "Scope locked for Q3"
 ```
 
-### attachments and notifications
+### attachments, release notes and notifications
 
 An attachment is a link or file in an issue's sidebar. `issue attach` and `issue link` add one; the commands below take the UUID that `attachment list` prints.
 
@@ -523,6 +523,16 @@ An attachment is a link or file in an issue's sidebar. `issue attach` and `issue
 linear attachment list ENG-123
 linear attachment update <ID> --title "Final spec"    # or --subtitle, --clear-subtitle
 linear attachment delete <ID>                         # asks first; --bulk takes several
+```
+
+A release note belongs to a release pipeline. It covers the releases given with `--release`, or every release from `--from-release` to `--to-release`. A range follows creation date, not version order. A pipeline is a UUID, slug, or name; a release is a UUID, name, or version, looked up in the note's pipeline; a release note is a UUID or slug. When `create` gets no text, Linear may write it.
+
+```bash
+linear release-note list --pipeline "Mobile App"
+linear release-note view <SLUG>                       # or --raw, --web, --json
+linear release-note create --pipeline "Mobile App" --release 1.4 --content-file ./notes.md
+linear release-note update <SLUG> --title "Spring release"
+linear release-note delete <SLUG>                     # asks first
 ```
 
 `notification` works on your own inbox. `read`, `unread`, `snooze`, `unsnooze`, `archive` and `unarchive` take the UUID that `notification list` prints, or several with `--bulk`, `--bulk-file` or `--bulk-stdin`, and never ask for confirmation.

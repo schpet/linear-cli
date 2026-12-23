@@ -31,6 +31,7 @@ mod oauth;
 mod oauth_login;
 mod project;
 mod prompting;
+mod release_note;
 mod skill;
 mod status_update;
 mod team;

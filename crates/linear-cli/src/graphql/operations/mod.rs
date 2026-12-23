@@ -17,6 +17,7 @@ pub mod milestone;
 pub mod notification;
 pub mod project;
 pub mod release;
+pub mod release_note;
 pub mod status_update;
 pub mod team;
 pub mod template;

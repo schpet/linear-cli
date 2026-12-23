@@ -43,7 +43,10 @@ fn enum_values_are_kebab_case_and_keep_their_camel_case_spellings() {
 /// Whether `--yes` (or an old spelling of it) was given to a destructive command.
 fn confirmed(cli: &Cli) -> bool {
     use super::RootCommand as Root;
-    use super::{attachment, auth, document, initiative, issue, label, milestone, project, team};
+    use super::{
+        attachment, auth, document, initiative, issue, label, milestone, project, release_note,
+        team,
+    };
     match &cli.command {
         Root::Auth(group) => match &group.command {
             auth::AuthCommand::Logout(args) => args.confirm.yes,
@@ -94,6 +97,10 @@ fn confirmed(cli: &Cli) -> bool {
             attachment::AttachmentCommand::Delete(args) => args.confirm.yes,
             other => panic!("not a destructive command: {other:?}"),
         },
+        Root::ReleaseNote(group) => match &group.command {
+            release_note::ReleaseNoteCommand::Delete(args) => args.confirm.yes,
+            other => panic!("not a destructive command: {other:?}"),
+        },
         other => panic!("not a destructive command: {other:?}"),
     }
 }
@@ -102,7 +109,7 @@ fn confirmed(cli: &Cli) -> bool {
 fn destructive_commands_take_yes_and_every_old_spelling() {
     // Comment, milestone and attachment IDs must be UUIDs.
     const UUID: &str = "00000000-0000-4000-8000-000000000001";
-    let commands: [&[&str]; 16] = [
+    let commands: [&[&str]; 17] = [
         &["auth", "logout", "acme"],
         &["issue", "archive", "ENG-1"],
         &["issue", "unarchive", "ENG-1"],
@@ -119,6 +126,7 @@ fn destructive_commands_take_yes_and_every_old_spelling() {
         &["initiative", "remove-project", "i-1", "p-1"],
         &["document", "delete", "d-1"],
         &["attachment", "delete", UUID],
+        &["release-note", "delete", "n-1"],
     ];
     for command in commands {
         assert!(!confirmed(&parses(command)), "{command:?}");

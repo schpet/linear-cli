@@ -387,6 +387,29 @@ linear document delete --bulk <slug1> <slug2>   # bulk delete
 
 content updates are refused by default when a document has active inline Linear comments, because replacing markdown can detach or hide those anchors. top-level document comments do not block updates. review the inline comment first, then rerun with `--force` if you intentionally want to replace the content anyway.
 
+### release note commands
+
+release notes belong to a release pipeline and cover one or more of its releases.
+
+```bash
+linear release-note list                            # newest first, 50 at a time
+linear release-note list --pipeline "Mobile App"    # one pipeline's (UUID, slug, or name)
+linear release-note list --release 1.4              # the ones covering a release (UUID, name, or version)
+linear release-note view <slug>                     # the note and the releases it covers
+linear release-note view <slug> --raw               # only the markdown
+linear release-note view <slug> --web               # open in browser
+
+# create one for listed releases, or for a range. a range goes by creation date, not version order.
+# leave the text out and linear may write it for you
+linear release-note create --pipeline "Mobile App" --release 1.4 --title "Spring release" --content-file ./notes.md
+linear release-note create --pipeline "Mobile App" --release 1.3 --release 1.4
+linear release-note create --pipeline "Mobile App" --from-release 1.2 --to-release 1.4
+
+linear release-note update <slug> --title "Summer release"
+linear release-note update <slug> --content-file ./notes.md  # replaces the whole text
+linear release-note delete <slug>                   # delete one, after asking
+```
+
 ### template commands
 
 ```bash

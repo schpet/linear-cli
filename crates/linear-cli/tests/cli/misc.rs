@@ -146,6 +146,7 @@ fn long_views_and_comment_lists_take_no_pager() {
         &["initiative", "comment", "list"],
         &["cycle", "view"],
         &["milestone", "view"],
+        &["release-note", "view"],
         &["template", "view"],
     ] {
         let mut args = command.to_vec();

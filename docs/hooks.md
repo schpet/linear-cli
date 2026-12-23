@@ -188,6 +188,7 @@ Every operation can be checked. A rewrite can change any field of `input` on a `
 | `initiative-update.create`, `initiative-update.update` | `initiative-update create`, `initiative-update update` |
 | `label.create`, `label.update`, `label.delete` | `label create`, `label update`, `label delete` |
 | `team.create`, `team.delete` | `team create`, `team delete` |
+| `release-note.create`, `release-note.update`, `release-note.delete` | the `release-note` commands of the same names |
 | `notification.update` | `notification read`, `notification unread`, `notification snooze`, `notification unsnooze`, once per notification |
 | `notification.archive`, `notification.unarchive` | `notification archive`, `notification unarchive`, once per notification |
 

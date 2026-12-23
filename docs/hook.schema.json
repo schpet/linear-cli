@@ -1548,6 +1548,109 @@
         "input"
       ],
       "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "release-note.create"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "input": {
+          "$ref": "#/$defs/ReleaseNoteCreateInput",
+          "description": "The release note to create"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "input"
+      ],
+      "description": "Can be rewritten."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "release-note.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The release note's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/ReleaseNoteUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Can be rewritten."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "release-note.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The release note's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
     }
   ],
   "$defs": {
@@ -2688,6 +2791,84 @@
             "null"
           ],
           "description": "A date-time, like 2026-01-31T09:00:00.000Z"
+        }
+      }
+    },
+    "ReleaseNoteCreateInput": {
+      "type": "object",
+      "description": "The release note the command proposes to create, with its Markdown `content` when the command sends one. It covers either `releaseIds` or every release from `rangeFromReleaseId` to `rangeToReleaseId`. IDs are Linear UUIDs.",
+      "properties": {
+        "pipelineId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "releaseIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rangeFromReleaseId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rangeToReleaseId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pipelineId"
+      ]
+    },
+    "ReleaseNoteUpdateInput": {
+      "type": "object",
+      "description": "The fields the command proposes to change on the release note. `content` is Markdown and replaces the text; `releaseIds`, or `rangeFromReleaseId` with `rangeToReleaseId`, replaces the releases it covers.",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "releaseIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rangeFromReleaseId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rangeToReleaseId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     }

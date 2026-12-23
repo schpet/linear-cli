@@ -281,8 +281,9 @@ fn error_failure(error: &ResponseGraphQlError) -> Failure {
 /// Linear reports a missing entity with the same `INVALID_INPUT` code as any
 /// other bad argument, so the message is the only signal: the raw message is
 /// `Entity not found: <Type>` and the presentable one `Could not find
-/// referenced <Type>.`. This is the only place the program inspects error
-/// text; commands go through [`RequestError::is_not_found`].
+/// referenced <Type>.`. A release note is the exception, with `not found` and
+/// `Release note not found.`. This is the only place the program inspects
+/// error text; commands go through [`RequestError::is_not_found`].
 ///
 /// [`RequestError::is_not_found`]: crate::client::RequestError::is_not_found
 fn names_missing_entity(error: &ResponseGraphQlError) -> bool {
@@ -296,7 +297,8 @@ fn names_missing_entity(error: &ResponseGraphQlError) -> bool {
         .flatten()
         .any(|message| {
             let message = message.to_lowercase();
-            message.starts_with("entity not found")
+            message == "not found"
+                || message.starts_with("entity not found")
                 || message.starts_with("could not find referenced")
         })
 }
@@ -315,6 +317,10 @@ pub(crate) fn names_missing_entity_type(error: &ResponseGraphQlError, entity: &s
         .any(|message| {
             message.eq_ignore_ascii_case(&format!("Entity not found: {entity}"))
                 || message.eq_ignore_ascii_case(&format!("Could not find referenced {entity}."))
+                // `Release note not found.` for `ReleaseNote`.
+                || message
+                    .replace(' ', "")
+                    .eq_ignore_ascii_case(&format!("{entity}notfound."))
         })
 }
 

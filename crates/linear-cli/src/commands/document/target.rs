@@ -164,7 +164,7 @@ pub async fn resolve(target: &PreparedTarget, client: &LinearClient) -> Result<(
         }
         PreparedTarget::Release(original) => Ok((
             Kind::Release,
-            refs::release::resolve(client, original).await?,
+            refs::release::resolve(client, original, None).await?,
         )),
     }
 }

@@ -10,6 +10,7 @@ pub enum Linked {
     Document,
     Initiative,
     Cycle,
+    ReleaseNote,
 }
 
 impl Linked {
@@ -20,6 +21,7 @@ impl Linked {
             Self::Document => "document",
             Self::Initiative => "initiative",
             Self::Cycle => "cycle",
+            Self::ReleaseNote => "release note",
         }
     }
 }

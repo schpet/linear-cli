@@ -122,6 +122,7 @@ fn the_guide_and_writing_pages_correct_markdown_habits() {
         "issue comment add",
         "issue comment update",
         "document create",
+        "release-note create",
         "project-update create",
     ];
     for text in pages.map(page).into_iter().chain([rendered()]) {

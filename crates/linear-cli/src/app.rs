@@ -265,6 +265,7 @@ fn dispatch(ctx: &Ctx, command: RootCommand) -> Result<()> {
         RootCommand::InitiativeUpdate(args) => commands::initiative_update::run(ctx, &args.command),
         RootCommand::Label(args) => commands::label::run(ctx, &args.command),
         RootCommand::Notification(args) => commands::notification::run(ctx, &args.command),
+        RootCommand::ReleaseNote(args) => commands::release_note::run(ctx, &args.command),
         RootCommand::Template(args) => commands::template::run(ctx, &args.command),
         RootCommand::Hook(args) => commands::hook::run(ctx, &args.command),
         RootCommand::Document(args) => commands::document::run(ctx, &args.command),

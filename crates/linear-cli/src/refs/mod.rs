@@ -7,6 +7,7 @@ pub mod initiative;
 mod issue;
 pub mod project;
 pub mod release;
+pub mod release_pipeline;
 pub mod team;
 mod url;
 pub mod user;

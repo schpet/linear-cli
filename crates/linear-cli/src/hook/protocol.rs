@@ -56,6 +56,10 @@ use crate::graphql::operations::project::{
     CreateProject, CreateProjectVariables, DeleteProject, DeleteProjectVariables,
     ProjectCreateInput, ProjectUpdateInput, UpdateProject, UpdateProjectVariables,
 };
+use crate::graphql::operations::release_note::{
+    CreateReleaseNote, CreateReleaseNoteVariables, DeleteReleaseNote, ReleaseNoteCreateInput,
+    ReleaseNoteUpdateInput, UpdateReleaseNote, UpdateReleaseNoteVariables,
+};
 use crate::graphql::operations::status_update::{
     CreateInitiativeUpdate, CreateProjectUpdate, InitiativeEditInput, InitiativeEditVariables,
     InitiativeInput, InitiativeVariables, ProjectEditInput, ProjectEditVariables, ProjectInput,
@@ -218,6 +222,9 @@ covered_by_id!(DeleteAttachment => AttachmentDelete, IdVariables);
 covered!(UpdateNotification => NotificationUpdate, UpdateNotificationVariables, id);
 covered_by_id!(ArchiveNotification => NotificationArchive, IdVariables);
 covered_by_id!(UnarchiveNotification => NotificationUnarchive, IdVariables);
+covered!(CreateReleaseNote => ReleaseNoteCreate, CreateReleaseNoteVariables);
+covered!(UpdateReleaseNote => ReleaseNoteUpdate, UpdateReleaseNoteVariables, id);
+covered_by_id!(DeleteReleaseNote => ReleaseNoteDelete, IdVariables);
 
 /// `{"v":1,"op":…,"workspace":…}`, then `id` when the write acts on
 /// something that exists, then `input`. The CLI owns these names and their
@@ -593,6 +600,25 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
+    /// Can be rewritten.
+    ReleaseNoteCreate = "release-note.create" {
+        /// The release note to create
+        input: ReleaseNoteCreateInput,
+    }
+    /// Can be rewritten.
+    ReleaseNoteUpdate = "release-note.update" {
+        /// The release note's UUID
+        id: String,
+        /// The fields to change
+        input: ReleaseNoteUpdateInput,
+    }
+    /// Check only.
+    ReleaseNoteDelete = "release-note.delete" {
+        /// The release note's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
 }
 
 /// The `input` of a write that only names its target.
@@ -800,6 +826,9 @@ pub fn rewritable(op: Op) -> bool {
         Op::NotificationUpdate => bound::<UpdateNotification>(op),
         Op::NotificationArchive => bound::<ArchiveNotification>(op),
         Op::NotificationUnarchive => bound::<UnarchiveNotification>(op),
+        Op::ReleaseNoteCreate => bound::<CreateReleaseNote>(op),
+        Op::ReleaseNoteUpdate => bound::<UpdateReleaseNote>(op),
+        Op::ReleaseNoteDelete => bound::<DeleteReleaseNote>(op),
     }
 }
 

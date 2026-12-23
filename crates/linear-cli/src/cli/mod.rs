@@ -25,6 +25,7 @@ pub(crate) mod milestone;
 pub(crate) mod notification;
 pub(crate) mod project;
 pub(crate) mod project_update;
+pub(crate) mod release_note;
 pub(crate) mod schema;
 pub(crate) mod skill;
 pub(crate) mod team;
@@ -171,6 +172,8 @@ pub enum RootCommand {
     /// Manage documents
     #[command(aliases = ["docs", "doc"])]
     Document(document::Document),
+    /// Manage release notes
+    ReleaseNote(release_note::ReleaseNote),
     /// Manage issue labels and groups
     #[command(alias = "l")]
     Label(label::Label),
