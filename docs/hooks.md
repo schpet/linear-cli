@@ -33,7 +33,7 @@ This check refuses a new issue in one team unless it has a priority, an estimate
    linear hook schema > .linear/hooks/eng-intake/hook.schema.json
    ```
 
-2. Save this as `.linear/hooks/eng-intake/run`, and make it executable with `chmod +x .linear/hooks/eng-intake/run`:
+2. Save this as `.linear/hooks/eng-intake/run`, and on Linux or macOS make it executable with `chmod +x .linear/hooks/eng-intake/run`:
 
    ```ts
    #!/usr/bin/env -S deno run --quiet
@@ -111,7 +111,7 @@ The hook sees only the fields the command sets. A template or a default that Lin
 
 ## Configuration
 
-Hooks are declared in the global config (`$XDG_CONFIG_HOME/linear/linear.toml`, by default `~/.config/linear/linear.toml`) or the project config (`.linear.toml`):
+Hooks are declared in the global config (`$XDG_CONFIG_HOME/linear/linear.toml`, by default `~/.config/linear/linear.toml`, or `%APPDATA%\linear\linear.toml` on Windows) or the project config (`.linear.toml`):
 
 ```toml
 # .linear.toml, shared with the team
@@ -122,15 +122,25 @@ check = ".linear/hooks/eng-intake/run"
 # ~/.config/linear/linear.toml, personal
 [hooks.credit]
 on = ["comment.create", "issue.create"]
-rewrite = "~/.config/linear/hooks/credit/run"
+rewrite = "hooks/credit/run"
 ```
 
 - The table name is the hook's ID: ASCII letters, digits, `-` and `_`. It appears in messages, trust records and `--skip-hook`. The same ID can't be used in both files.
 - `on` lists one or more [operations](#operations), without repeats.
 - Exactly one of `check` or `rewrite` names the program. Every operation can be checked; a rewrite can be on those that [create or update](#operations) something.
-- A path starting with `~/` is relative to your home directory; any other relative path is relative to the directory of the config file that declares it. The program must be in a directory of its own, not the config file's directory, because everything in that directory is part of its [trust](#trust) digest.
-- The program runs directly, with no shell and no `PATH` lookup, so it needs to be executable and start with a `#!` line.
+- A path starting with `~/` is relative to your home directory (`HOME`, which Windows doesn't set by default); any other relative path is relative to the directory of the config file that declares it. The program must be in a directory of its own, not the config file's directory, because everything in that directory is part of its [trust](#trust) digest.
+- On Linux and macOS the program runs directly, with no shell and no `PATH` lookup, so it needs to be executable and start with a `#!` line, such as `#!/usr/bin/env node`. On Windows, `linear` reads that line itself: see [Windows](#windows).
 - `--config-file` and `--config` overlays cannot define hooks.
+
+### Windows
+
+Windows doesn't read `#!` lines, so `linear` reads the first line of a hook's program itself, as Git for Windows does for Git hooks, and starts the interpreter it names with the program's path. The same script and `.linear.toml` work on Linux, macOS and Windows.
+
+- The interpreter is looked up on `PATH` as `<name>.exe`: `#!/usr/bin/env node` runs `node.exe`. `#!/bin/sh` needs `sh.exe`, which Git for Windows includes but doesn't put on `PATH`. Only absolute directories on `PATH` are searched, so never the current directory unless `PATH` names it, and only for a `.exe`, never a `.cmd` shim such as `npx.cmd`.
+- Only lines that mean the same on Linux and macOS are accepted: `#!/usr/bin/env TOOL`, `#!/usr/bin/env -S TOOL ARG…` to pass arguments, and `TOOL` in `/bin/`, `/usr/bin/` or `/usr/local/bin/` with at most one argument, on a line of at most 255 bytes, `#!` included, which is all of it Linux reads. Any other `#!` line fails the writes the hook is on, with an error that names it. Unlike Git for Windows, `linear` passes the arguments on, so `#!/usr/bin/env -S deno run --quiet` works.
+- A `.exe`, `.com`, `.cmd` or `.bat` program runs directly. A script runs as its `#!` line says even when a `.exe` of the same name is beside it. When a hook times out, only the program `linear` started is stopped, so a `.cmd` file that starts another program can leave it running: prefer a `#!` line.
+- Linux and macOS can't run a script whose `#!` line ends in CRLF, though Windows can. Check hooks out with LF line endings, for example with `.linear/hooks/** text eol=lf` in `.gitattributes`.
+- Prefer paths relative to the config file over `~/`, which needs `HOME`.
 
 ### Mistakes in the configuration
 
@@ -142,7 +152,7 @@ A broken hook stops only the writes it would have run on:
 - The same ID in both the global and the project config stops the writes of both hooks' operations, and neither hook runs. Rename one.
 - A TOML syntax error is an error for every command, as it is anywhere in a config file.
 
-`linear config check` lists every problem and exits with status 1. `linear hook trust <ID>` fails on a problem with that hook and warns about the others. `linear skill show` marks a broken hook unavailable. All three note operations that are ignored.
+`linear config check` lists every problem and exits with status 1. It checks definitions without starting any program; a `--dry-run` runs the hooks. `linear hook trust <ID>` fails on a problem with that hook and warns about the others. `linear skill show` marks a broken hook unavailable. All three note operations that are ignored.
 
 ## Operations
 
@@ -335,7 +345,7 @@ This global rewrite adds a footer naming the agent that wrote a comment, an issu
 # ~/.config/linear/linear.toml
 [hooks.credit]
 on = ["comment.create", "issue.create", "document.create", "project-update.create", "initiative-update.create"]
-rewrite = "~/.config/linear/hooks/credit/run"
+rewrite = "hooks/credit/run"
 ```
 
 Because it runs on every command that writes one of them, it works the same for every agent. It leaves a new issue without a description alone, so the issue gets the team's template. It credits new text only: an edit keeps the footer the text already has.
