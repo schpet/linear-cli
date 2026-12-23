@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-23
+
 ### Fixed
 
 - Hooks run on Windows. `linear` reads a script's `#!` line, as Git for Windows does, and starts the interpreter it names from `PATH` ([#342](https://github.com/schpet/linear-cli/issues/342))
@@ -1005,7 +1007,8 @@ Every `--json` output follows one rule. Lists are a JSON array of entities, with
 - adds a -t, --title flag to the `issue pr` command, allowing you to provide a PR title that is different than linear's issue title
 - allows linear issue identifiers to be passed in as arguments to the issue commands as an alternative to parsing the branch name, e.g. `linear issue show ABC-123`
 
-[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.3.0...HEAD
+[Unreleased]: https://github.com/schpet/linear-cli/compare/v4.3.1...HEAD
+[4.3.1]: https://github.com/schpet/linear-cli/compare/v4.3.0...v4.3.1
 [4.3.0]: https://github.com/schpet/linear-cli/compare/v4.2.2...v4.3.0
 [4.2.2]: https://github.com/schpet/linear-cli/compare/v4.1.0...v4.2.2
 [4.1.0]: https://github.com/schpet/linear-cli/compare/v4.0.0...v4.1.0
