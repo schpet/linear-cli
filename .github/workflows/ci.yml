@@ -50,6 +50,10 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --workspace --no-fail-fast
+      # Runs hooks through the interpreters their `#!` lines name, which
+      # linear reads itself on Windows. Every hosted runner has Node.js.
+      - name: Hook scripts with Node.js
+        run: cargo test --locked -p linear --test hook_scripts -- --ignored
       - name: Set up Secret Service
         if: runner.os == 'Linux'
         run: |

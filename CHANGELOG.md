@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Hooks run on Windows. `linear` reads a script's `#!` line, as Git for Windows does, and starts the interpreter it names from `PATH` ([#342](https://github.com/schpet/linear-cli/issues/342))
+
 ## [4.3.0] - 2026-12-21
 
 ### Added

@@ -367,15 +367,12 @@ fn exchange(
         Status::NeedsTrust => return Err(needs_trust(id)),
     }
     let input = serde_json::to_vec(input).expect("the envelope encodes");
-    let mut command = tokio::process::Command::new(&hook.program);
+    let (mut command, interpreter) = launch(hook)?;
     command.current_dir(ctx.cwd());
     let output =
         process::exchange(command, Some(&input), Some(OUTPUT_LIMIT), TIMEOUT).map_err(|error| {
             match error {
-                ExchangeError::Spawn(error) => Error::new(format!(
-                    "Could not run hook {id} ({}): {error}",
-                    hook.program.display()
-                )),
+                ExchangeError::Spawn(error) => spawn_error(hook, interpreter.as_deref(), &error),
                 ExchangeError::Runtime(error) | ExchangeError::Io(error) => {
                     Error::new(format!("Hook {id} failed: {error}"))
                 }
@@ -412,6 +409,78 @@ fn exchange(
                 Error::new(format!("Hook {id} failed ({}){detail}", output.status))
                     .with_hint(PROTOCOL_HINT),
             )
+        }
+    }
+}
+
+/// Windows' error for a file it cannot run: `ERROR_BAD_EXE_FORMAT`.
+const BAD_EXE_FORMAT: i32 = 193;
+
+const WINDOWS_HINT: &str = "On Windows, a hook's program must be a .exe, .cmd or .bat file, or a script whose first line names its interpreter, such as `#!/usr/bin/env node`, or `#!/usr/bin/env -S deno run` to pass arguments. The interpreter is looked up on PATH.";
+
+/// The command that runs `hook`'s program, and the interpreter it starts
+/// in its place, if any. Unix reads a `#!` line itself.
+#[cfg(not(windows))]
+fn launch(hook: &Hook) -> Result<(tokio::process::Command, Option<std::path::PathBuf>)> {
+    Ok((tokio::process::Command::new(&hook.program), None))
+}
+
+/// The command that runs `hook`'s program, and the interpreter it starts
+/// in its place, if any: Windows does not read a `#!` line, so the
+/// interpreter it names is started with the program's path.
+#[cfg(windows)]
+fn launch(hook: &Hook) -> Result<(tokio::process::Command, Option<std::path::PathBuf>)> {
+    use super::windows::{self, Launch};
+    let program = hook.program.display();
+    let fail = |detail: String| {
+        Error::new(format!(
+            "Could not run hook {} ({program}): {detail}",
+            hook.id
+        ))
+        .with_hint(WINDOWS_HINT)
+    };
+    match windows::classify(&hook.program).map_err(fail)? {
+        Launch::Direct => Ok((tokio::process::Command::new(&hook.program), None)),
+        Launch::Interpreter(interpreter) => {
+            let name = interpreter.file_name();
+            let path = std::env::var_os("PATH");
+            let Some(exe) = windows::resolve(&name, path.as_deref()).map_err(fail)? else {
+                return Err(Error::new(format!(
+                    "Could not run hook {} ({program}): its `#!` line runs `{}`, and {name} is not on PATH",
+                    hook.id, interpreter.tool
+                ))
+                .with_hint(format!(
+                    "Install {}, or add the directory that holds {name} to PATH.",
+                    interpreter.tool
+                )));
+            };
+            let mut command = tokio::process::Command::new(&exe);
+            command.args(&interpreter.args).arg(&hook.program);
+            Ok((command, Some(exe)))
+        }
+    }
+}
+
+/// The error for `hook`'s program, or the `interpreter` started in its
+/// place, failing to start.
+fn spawn_error(
+    hook: &Hook,
+    interpreter: Option<&std::path::Path>,
+    error: &std::io::Error,
+) -> Error {
+    let (id, program) = (&hook.id, hook.program.display());
+    match interpreter {
+        Some(interpreter) => Error::new(format!(
+            "Could not run hook {id} ({program}) with {}: {error}",
+            interpreter.display()
+        )),
+        None => {
+            let failure = Error::new(format!("Could not run hook {id} ({program}): {error}"));
+            if cfg!(windows) && error.raw_os_error() == Some(BAD_EXE_FORMAT) {
+                failure.with_hint(WINDOWS_HINT)
+            } else {
+                failure
+            }
         }
     }
 }

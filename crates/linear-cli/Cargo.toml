@@ -64,6 +64,10 @@ cynic-codegen = { version = "3.14.0", features = ["rkyv"] }
 name = "cli"
 path = "tests/cli/main.rs"
 
+[[test]]
+name = "hook_scripts"
+path = "tests/hook_scripts.rs"
+
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 

@@ -9,6 +9,8 @@ pub mod config;
 mod protocol;
 mod run;
 pub mod trust;
+#[cfg(any(windows, test))]
+mod windows;
 
 use std::fmt;
 use std::path::PathBuf;
