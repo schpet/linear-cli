@@ -262,8 +262,6 @@ guide_how_to_work = '''
   asks for one, pass `--team`; `linear team list` shows the teams.
 - A set flag such as `--team` or `--label` replaces the whole set and cannot be
   combined with that set's `--add-*` and `--remove-*` flags.
-- `linear config check` validates settings and templates without login or
-  network.
 
 {% endif -%}
 {% endblock %}'''
@@ -346,8 +344,7 @@ linear issue mine --state started --sort priority
   in Linear config to use a named row with `--format`.
 
 {% else -%}
-`linear issue mine` lists your own issues. Use `issue query` for anything
-scoped to other people or to a whole team or project.
+`linear issue mine` lists your own issues.
 
 {% endif -%}
 {% endblock %}'''
@@ -364,8 +361,9 @@ linear issue url ENG-123           # print just the URL
 ```
 
 `issue view --json` prints an object for one issue and an array when several
-are named. If any of them cannot be fetched, the command fails and prints none.
+are named.
 {% if command_help -%}
+If any of them cannot be fetched, the command fails and prints none.
 Under the state, the view lists unfinished issues it is `Blocked by:` and
 `Blocks:`. JSON has all relations: `inverseRelations` (other side `issue`) and
 `relations` (`relatedIssue`). A `blocks` relation is current while the blocking
@@ -460,9 +458,8 @@ only. When unsure what a reference stands for, run `linear issue id` with it
 first and pass the IDs it prints. In PowerShell, quote them: `'@git'`.
 
 {% else -%}
-`@git` and `@jj` stand for the issues of the current branch or change wherever a
-command takes an issue. `linear issue id @jj` prints what one stands for; see
-`linear skill show issue id`.
+As an ID, `@git` is the git branch's issue and `@jj` the jj change's issues.
+`linear issue id @git` or `@jj` prints its own; see `linear skill show issue id`.
 
 {% endif -%}
 {% endblock %}'''
@@ -515,7 +512,6 @@ skill_issue_comment_add = '''
 ### Comment
 
 ```bash
-linear issue url ENG-124       # to mention another issue, put its URL in the body, not ENG-124
 linear issue comment add ENG-123 --body-file ./comment.md
 linear issue comment add ENG-123 --reply-to <COMMENT> --body-file ./reply.md
 linear issue comment add ENG-123 --attach ./screenshot.png    # shows the image inline
@@ -698,8 +694,6 @@ guide_help_notes = '''
 {% block content -%}
 ## Things help does not make obvious
 
-- `--no-pager` exists only on `issue mine`, `issue query`, `issue view`,
-  `issue history` and `project view`. Other commands reject it.
 - Exit status 6: a configured pre-write hook refused the write; fix it as the
   message says. `--dry-run` on any write command prints the write as JSON
   without sending it, one object per write, and asks for no confirmation.

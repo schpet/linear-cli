@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The agent guide no longer says that only five commands take `--no-pager`, which was out of date
+
 ## [4.3.1] - 2026-12-23
 
 ### Fixed
