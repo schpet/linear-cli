@@ -1368,6 +1368,78 @@
         "input"
       ],
       "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The attachment's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/AttachmentUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Can be rewritten."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "attachment.delete"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The attachment's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
     }
   ],
   "$defs": {
@@ -2471,6 +2543,24 @@
       },
       "required": [
         "name"
+      ]
+    },
+    "AttachmentUpdateInput": {
+      "type": "object",
+      "description": "The fields the command proposes to change on the attachment. `title` is always sent, the current one when it is not changed; a null `subtitle` removes it.",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title"
       ]
     }
   }

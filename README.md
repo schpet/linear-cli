@@ -221,6 +221,22 @@ linear issue attach ENG-123 ./screenshot.png --public           # public image U
 linear issue comment add ENG-123 -a ./screenshot.png --public   # public image URL
 ```
 
+### attachment commands
+
+the links and files in an issue's sidebar. add one with `linear issue attach` or `linear issue link`, then:
+
+```bash
+linear attachment list ENG-123                      # ids, titles and urls
+linear attachment list ENG-123 --json               # as JSON, with metadata and who added each
+linear attachment update <attachmentId> --title "Final spec"  # rename one
+linear attachment update <attachmentId> --clear-subtitle      # drop its subtitle
+linear attachment delete <attachmentId>             # delete one, after asking
+linear attachment delete --bulk <id1> <id2> --yes   # delete several without asking
+linear attachment list ENG-123 --json | jq -r '.[].id' | linear attachment delete --bulk-stdin --yes  # delete all of them
+```
+
+a file shown inside an issue's text or a comment is not an attachment, so it isn't listed here.
+
 ### team commands
 
 ```bash

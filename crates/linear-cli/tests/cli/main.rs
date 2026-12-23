@@ -5,6 +5,7 @@
 mod support;
 
 mod api;
+mod attachment;
 mod auth;
 mod config;
 mod cycle;

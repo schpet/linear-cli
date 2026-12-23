@@ -1,5 +1,6 @@
 //! One module per command group; shared command helpers alongside.
 pub mod api;
+pub mod attachment;
 pub mod auth;
 pub mod bulk;
 pub mod color;

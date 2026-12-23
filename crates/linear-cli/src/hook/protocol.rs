@@ -14,6 +14,9 @@ use serde::de::DeserializeOwned;
 use serde::de::value::MapDeserializer;
 use serde_json::{Map, Value};
 
+use crate::graphql::operations::attachment::{
+    AttachmentUpdateInput, DeleteAttachment, UpdateAttachment, UpdateAttachmentVariables,
+};
 use crate::graphql::operations::comment::{
     AddComment, AddCommentVariables, CommentCreateInput, CommentUpdateInput, DeleteComment,
     DeleteCommentVariables, GetCommentVariables, ResolveComment, ResolveCommentVariables,
@@ -206,6 +209,8 @@ covered!(UpdateIssueLabel => LabelUpdate, UpdateIssueLabelVariables, id);
 covered_by_id!(DeleteIssueLabel => LabelDelete, IdVariables);
 covered!(CreateTeam => TeamCreate, CreateTeamVariables);
 covered_by_id!(DeleteTeam => TeamDelete, IdVariables);
+covered!(UpdateAttachment => AttachmentUpdate, UpdateAttachmentVariables, id);
+covered_by_id!(DeleteAttachment => AttachmentDelete, IdVariables);
 
 /// `{"v":1,"op":…,"workspace":…}`, then `id` when the write acts on
 /// something that exists, then `input`. The CLI owns these names and their
@@ -546,6 +551,20 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
+    /// Can be rewritten.
+    AttachmentUpdate = "attachment.update" {
+        /// The attachment's UUID
+        id: String,
+        /// The fields to change
+        input: AttachmentUpdateInput,
+    }
+    /// Check only.
+    AttachmentDelete = "attachment.delete" {
+        /// The attachment's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
 }
 
 /// The `input` of a write that only names its target.
@@ -748,6 +767,8 @@ pub fn rewritable(op: Op) -> bool {
         Op::LabelDelete => bound::<DeleteIssueLabel>(op),
         Op::TeamCreate => bound::<CreateTeam>(op),
         Op::TeamDelete => bound::<DeleteTeam>(op),
+        Op::AttachmentUpdate => bound::<UpdateAttachment>(op),
+        Op::AttachmentDelete => bound::<DeleteAttachment>(op),
     }
 }
 

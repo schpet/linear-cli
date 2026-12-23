@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `attachment list`, `attachment update` and `attachment delete` manage the links and files in an issue's sidebar. `delete` takes `--bulk`
+- Pre-write hooks run on the new writes: `attachment.update` and `attachment.delete`
+
 ### Changed
 
 - The agent guide no longer says that only five commands take `--no-pager`, which was out of date

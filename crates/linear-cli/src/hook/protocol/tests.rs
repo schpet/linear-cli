@@ -128,6 +128,16 @@ fn comment(fill: Fill) -> AddCommentVariables {
     }
 }
 
+fn attachment_update(fill: Fill) -> UpdateAttachmentVariables {
+    UpdateAttachmentVariables {
+        id: "attachment".to_owned(),
+        input: AttachmentUpdateInput {
+            title: "Spec".to_owned(),
+            subtitle: edit(fill, "v2".to_owned()),
+        },
+    }
+}
+
 fn input<M: Covered>(variables: &M::Variables) -> serde_json::Map<String, Value> {
     let envelope = serde_json::to_value(Envelope::new(M::write(variables, None))).expect("encodes");
     let Value::Object(input) = envelope["input"].clone() else {
@@ -204,6 +214,7 @@ fn input_schemas_match_what_the_cli_sends() {
     matches_serialization::<UpdateIssue>("IssueUpdateInput", update);
     matches_serialization::<UpdateIssueLabel>("IssueLabelUpdateInput", label_update);
     matches_serialization::<AddComment>("CommentCreateInput", comment);
+    matches_serialization::<UpdateAttachment>("AttachmentUpdateInput", attachment_update);
 }
 
 fn op_of<M: Covered>(variables: &M::Variables) {
@@ -347,6 +358,7 @@ fn a_rewrite_keeps_every_field_it_does_not_change() {
     keeps::<UpdateIssue>(update);
     keeps::<UpdateIssueLabel>(label_update);
     keeps::<AddComment>(comment);
+    keeps::<UpdateAttachment>(attachment_update);
 }
 
 /// A rewrite changes, adds and removes values, on an update leaving alone,

@@ -8,6 +8,7 @@ use values::NonBlank;
 
 pub(crate) use limit::Limit;
 pub(crate) mod api;
+pub(crate) mod attachment;
 pub(crate) mod auth;
 pub(crate) mod completions;
 pub(crate) mod config;
@@ -144,6 +145,10 @@ pub enum RootCommand {
     /// Manage issues
     #[command(alias = "i")]
     Issue(issue::Issue),
+    /// List, update and delete issue attachments
+    ///
+    /// Add one with `linear issue attach` or `linear issue link`.
+    Attachment(attachment::Attachment),
     /// Manage projects
     #[command(alias = "p")]
     Project(project::Project),

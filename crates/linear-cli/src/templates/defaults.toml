@@ -579,6 +579,35 @@ and `unarchive` take `--bulk` too.
 {% endif -%}
 {% endblock %}'''
 
+skill_attachment = '''
+{% block content -%}
+{% if command_help -%}
+### Attachments in an issue's sidebar
+
+```bash
+linear attachment list ENG-123                      # links and files, with their IDs
+linear attachment list ENG-123 --json               # also the metadata and who added each
+linear attachment update <ATTACHMENT> --title "Final spec"
+linear attachment update <ATTACHMENT> --clear-subtitle
+linear attachment delete <ATTACHMENT> --yes
+linear attachment delete --bulk-file ids.txt --yes  # several, one ID per line; or --bulk-stdin
+```
+
+- `linear issue attach ENG-123 ./spec.pdf` adds a file and
+  `linear issue link ENG-123 <URL>` adds a link.
+- `linear attachment list` prints the ID these commands take. Not every file is
+  an attachment: one shown inside an issue's text or a comment goes when you
+  edit that text.
+- No command brings a deleted attachment back, so delete only what the user
+  named. `--dry-run` shows what would be deleted.
+
+{% else -%}
+`linear attachment list ENG-123` shows the links and files in an issue's
+sidebar; `linear attachment delete <ATTACHMENT>` removes one.
+
+{% endif -%}
+{% endblock %}'''
+
 skill_project = '''
 {% block content -%}
 {% if command_help -%}

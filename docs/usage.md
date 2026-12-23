@@ -515,6 +515,16 @@ linear initiative comment list "Platform"
 linear initiative comment add "Platform" --body "Scope locked for Q3"
 ```
 
+### attachments
+
+An attachment is a link or file in an issue's sidebar. `issue attach` and `issue link` add one; the commands below take the UUID that `attachment list` prints.
+
+```bash
+linear attachment list ENG-123
+linear attachment update <ID> --title "Final spec"    # or --subtitle, --clear-subtitle
+linear attachment delete <ID>                         # asks first; --bulk takes several
+```
+
 ### templates
 
 Linear templates pre-fill an issue, project, or document. A template belongs to a team or to the whole workspace; team templates are only available in that team, workspace templates everywhere.

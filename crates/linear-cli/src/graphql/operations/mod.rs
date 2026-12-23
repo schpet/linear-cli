@@ -3,6 +3,7 @@
 //! names match the struct names.
 
 pub mod agent_session;
+pub mod attachment;
 pub mod comment;
 pub mod common;
 pub mod cycle;

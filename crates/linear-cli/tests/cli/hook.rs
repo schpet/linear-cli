@@ -1053,7 +1053,7 @@ fn hook_schema_needs_no_login_or_config_and_matches_the_committed_copy() {
         .iter()
         .map(|branch| branch["properties"]["op"]["const"].clone())
         .collect::<Vec<_>>();
-    assert_eq!(ops.len(), 40);
+    assert_eq!(ops.len(), 42);
     assert!(ops.contains(&json!("label.update")));
     assert_eq!(ops[..3], ["issue.create", "issue.update", "issue.archive"]);
     // Descriptions are for hook authors, not rustdoc.

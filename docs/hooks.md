@@ -173,6 +173,8 @@ Every operation can be checked. A rewrite can change any field of `input` on a `
 | `issue-relation.create`, `issue-relation.delete` | `issue relation add`, `issue relation delete` |
 | `attachment.create` | `issue attach` |
 | `attachment.link` | `issue link` |
+| `attachment.update` | `attachment update` |
+| `attachment.delete` | `attachment delete`, once per attachment |
 | `file.upload` | every file uploaded: `issue attach`, `issue comment add --attach` |
 | `document.create`, `document.update` | `document create`, `document update` |
 | `document.delete` | `document delete`, once per document |

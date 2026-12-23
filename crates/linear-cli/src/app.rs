@@ -254,6 +254,7 @@ fn dispatch(ctx: &Ctx, command: RootCommand) -> Result<()> {
     match command {
         RootCommand::Auth(args) => commands::auth::run(ctx, &args.command),
         RootCommand::Issue(args) => commands::issue::run(ctx, &args.command),
+        RootCommand::Attachment(args) => commands::attachment::run(ctx, &args.command),
         RootCommand::Team(args) => commands::team::run(ctx, &args.command),
         RootCommand::User(args) => commands::user::run(ctx, &args.command),
         RootCommand::Project(args) => commands::project::run(ctx, &args.command),

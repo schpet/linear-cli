@@ -379,7 +379,9 @@ fn every_example_in_the_guide_parses() {
         let words = shell_words(&example)
             .into_iter()
             .map(|word| match word.as_str() {
-                "<COMMENT>" | "<REPLY>" => "00000000-0000-4000-8000-000000000000".to_owned(),
+                "<COMMENT>" | "<REPLY>" | "<ATTACHMENT>" => {
+                    "00000000-0000-4000-8000-000000000000".to_owned()
+                }
                 _ => word,
             });
         let matches = root
