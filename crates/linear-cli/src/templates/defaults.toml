@@ -608,6 +608,36 @@ sidebar; `linear attachment delete <ATTACHMENT>` removes one.
 {% endif -%}
 {% endblock %}'''
 
+skill_notification = '''
+{% block content -%}
+{% if command_help -%}
+### The user's inbox
+
+```bash
+linear notification list --unread
+linear notification list --unread --json            # `url` is what each one is about
+linear notification read <NOTIFICATION>
+linear notification read --bulk-file ids.txt        # several, one ID per line; or --bulk-stdin
+linear notification snooze <NOTIFICATION> --until 2099-01-31T09:00:00Z
+linear notification archive <NOTIFICATION>
+```
+
+- This is the inbox of the person who is logged in, and reading it changes
+  nothing. Mark, snooze or archive a notification only when they ask for it:
+  they may be using the unread ones as a list of things to do.
+- Nothing asks for confirmation. `unread`, `unsnooze` and `unarchive` reverse
+  `read`, `snooze` and `archive`, but do not bring back an earlier read or
+  snooze time.
+- A date alone in `--until` means midnight UTC.
+- For a notification about an issue, pass its `url` to `linear issue view`.
+
+{% else -%}
+`linear notification list --unread` shows the user's inbox; see
+`linear skill show notification`.
+
+{% endif -%}
+{% endblock %}'''
+
 skill_project = '''
 {% block content -%}
 {% if command_help -%}

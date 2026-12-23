@@ -22,6 +22,7 @@ pub mod json;
 pub mod label;
 pub mod lookup_prompt;
 pub mod milestone;
+pub mod notification;
 pub mod outcome;
 pub mod project;
 pub mod project_update;

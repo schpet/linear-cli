@@ -1440,6 +1440,114 @@
         "input"
       ],
       "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "notification.update"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The notification's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NotificationUpdateInput",
+          "description": "The fields to change"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Can be rewritten. Marking read or unread, snoozing and ending a snooze are all this."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "notification.archive"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The notification's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 1,
+          "description": "The protocol version"
+        },
+        "op": {
+          "type": "string",
+          "const": "notification.unarchive"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The workspace the command logs in with, or null when it uses an API key directly"
+        },
+        "id": {
+          "type": "string",
+          "description": "The notification's UUID"
+        },
+        "input": {
+          "$ref": "#/$defs/NoInput",
+          "description": "Nothing more"
+        }
+      },
+      "required": [
+        "v",
+        "op",
+        "workspace",
+        "id",
+        "input"
+      ],
+      "description": "Check only."
     }
   ],
   "$defs": {
@@ -2562,6 +2670,26 @@
       "required": [
         "title"
       ]
+    },
+    "NotificationUpdateInput": {
+      "type": "object",
+      "description": "What the command proposes to change on the notification: when it was read, null to mark it unread, or until when it is snoozed, null to end the snooze.",
+      "properties": {
+        "readAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date-time, like 2026-01-31T09:00:00.000Z"
+        },
+        "snoozedUntilAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A date-time, like 2026-01-31T09:00:00.000Z"
+        }
+      }
     }
   }
 }

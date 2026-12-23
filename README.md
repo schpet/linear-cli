@@ -257,6 +257,20 @@ linear user list --all  # include deactivated members
 linear user list --json # machine-readable output
 ```
 
+### notification commands
+
+your own inbox. nothing here asks for confirmation. each one has an opposite, but it only goes so far: once it's cleared or replaced, the old snooze time or read time is gone.
+
+```bash
+linear notification list                            # newest first, 50 at a time
+linear notification list --unread                   # only what you haven't read
+linear notification list --unread --limit all --json  # all of it, as JSON
+linear notification read <notificationId>           # mark as read, or `unread`
+linear notification snooze <notificationId> --until 2099-01-31  # hide it until then, or `unsnooze`
+linear notification archive <notificationId>        # archive, or `unarchive`
+linear notification read --bulk <id1> <id2>         # several at once, also --bulk-file and --bulk-stdin
+```
+
 ### project commands
 
 ```bash

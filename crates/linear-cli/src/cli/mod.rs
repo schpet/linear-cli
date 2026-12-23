@@ -22,6 +22,7 @@ pub(crate) mod label;
 mod limit;
 pub(crate) mod markdown;
 pub(crate) mod milestone;
+pub(crate) mod notification;
 pub(crate) mod project;
 pub(crate) mod project_update;
 pub(crate) mod schema;
@@ -184,6 +185,8 @@ pub enum RootCommand {
     /// List workspace members
     #[command(alias = "u")]
     User(user::User),
+    /// Read, snooze and archive the notifications in your inbox
+    Notification(notification::Notification),
     /// Log in to workspaces and manage their credentials
     Auth(auth::Auth),
     /// Trust project pre-write hooks, programs that check or rewrite writes before they are sent

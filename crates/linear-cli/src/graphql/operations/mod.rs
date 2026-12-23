@@ -14,6 +14,7 @@ pub mod issue_history;
 pub mod issue_read;
 pub mod label;
 pub mod milestone;
+pub mod notification;
 pub mod project;
 pub mod release;
 pub mod status_update;

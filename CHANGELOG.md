@@ -5,7 +5,8 @@
 ### Added
 
 - `attachment list`, `attachment update` and `attachment delete` manage the links and files in an issue's sidebar. `delete` takes `--bulk`
-- Pre-write hooks run on the new writes: `attachment.update` and `attachment.delete`
+- `notification list`, `read`, `unread`, `snooze`, `unsnooze`, `archive` and `unarchive` work through your inbox, one notification or several with `--bulk`
+- Pre-write hooks run on the new writes: `attachment.update`, `attachment.delete`, `notification.update`, `notification.archive` and `notification.unarchive`
 
 ### Changed
 

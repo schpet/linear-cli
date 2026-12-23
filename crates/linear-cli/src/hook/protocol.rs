@@ -48,6 +48,10 @@ use crate::graphql::operations::milestone::{
     DeleteProjectMilestoneVariables, ProjectMilestoneCreateInput, ProjectMilestoneUpdateInput,
     UpdateProjectMilestone, UpdateProjectMilestoneVariables,
 };
+use crate::graphql::operations::notification::{
+    ArchiveNotification, NotificationUpdateInput, UnarchiveNotification, UpdateNotification,
+    UpdateNotificationVariables,
+};
 use crate::graphql::operations::project::{
     CreateProject, CreateProjectVariables, DeleteProject, DeleteProjectVariables,
     ProjectCreateInput, ProjectUpdateInput, UpdateProject, UpdateProjectVariables,
@@ -211,6 +215,9 @@ covered!(CreateTeam => TeamCreate, CreateTeamVariables);
 covered_by_id!(DeleteTeam => TeamDelete, IdVariables);
 covered!(UpdateAttachment => AttachmentUpdate, UpdateAttachmentVariables, id);
 covered_by_id!(DeleteAttachment => AttachmentDelete, IdVariables);
+covered!(UpdateNotification => NotificationUpdate, UpdateNotificationVariables, id);
+covered_by_id!(ArchiveNotification => NotificationArchive, IdVariables);
+covered_by_id!(UnarchiveNotification => NotificationUnarchive, IdVariables);
 
 /// `{"v":1,"op":…,"workspace":…}`, then `id` when the write acts on
 /// something that exists, then `input`. The CLI owns these names and their
@@ -565,6 +572,27 @@ writes! {
         /// Nothing more
         input: NoInput,
     }
+    /// Can be rewritten. Marking read or unread, snoozing and ending a snooze are all this.
+    NotificationUpdate = "notification.update" {
+        /// The notification's UUID
+        id: String,
+        /// The fields to change
+        input: NotificationUpdateInput,
+    }
+    /// Check only.
+    NotificationArchive = "notification.archive" {
+        /// The notification's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
+    /// Check only.
+    NotificationUnarchive = "notification.unarchive" {
+        /// The notification's UUID
+        id: String,
+        /// Nothing more
+        input: NoInput,
+    }
 }
 
 /// The `input` of a write that only names its target.
@@ -769,6 +797,9 @@ pub fn rewritable(op: Op) -> bool {
         Op::TeamDelete => bound::<DeleteTeam>(op),
         Op::AttachmentUpdate => bound::<UpdateAttachment>(op),
         Op::AttachmentDelete => bound::<DeleteAttachment>(op),
+        Op::NotificationUpdate => bound::<UpdateNotification>(op),
+        Op::NotificationArchive => bound::<ArchiveNotification>(op),
+        Op::NotificationUnarchive => bound::<UnarchiveNotification>(op),
     }
 }
 

@@ -515,7 +515,7 @@ linear initiative comment list "Platform"
 linear initiative comment add "Platform" --body "Scope locked for Q3"
 ```
 
-### attachments
+### attachments and notifications
 
 An attachment is a link or file in an issue's sidebar. `issue attach` and `issue link` add one; the commands below take the UUID that `attachment list` prints.
 
@@ -523,6 +523,14 @@ An attachment is a link or file in an issue's sidebar. `issue attach` and `issue
 linear attachment list ENG-123
 linear attachment update <ID> --title "Final spec"    # or --subtitle, --clear-subtitle
 linear attachment delete <ID>                         # asks first; --bulk takes several
+```
+
+`notification` works on your own inbox. `read`, `unread`, `snooze`, `unsnooze`, `archive` and `unarchive` take the UUID that `notification list` prints, or several with `--bulk`, `--bulk-file` or `--bulk-stdin`, and never ask for confirmation.
+
+```bash
+linear notification list --unread
+linear notification read <ID>
+linear notification snooze <ID> --until 2099-01-31T09:00:00Z  # a date alone is midnight UTC
 ```
 
 ### templates

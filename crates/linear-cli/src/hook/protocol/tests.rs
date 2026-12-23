@@ -12,7 +12,7 @@ use crate::graphql::operations::comment::{AddComment, CommentCreateInput};
 use crate::graphql::operations::issue::{
     CreateIssue, IssueCreateInput, IssueUpdateInput, SlaDayCountType, UpdateIssue,
 };
-use crate::graphql::scalars::{Json, TimelessDate};
+use crate::graphql::scalars::{DateTime, Json, TimelessDate};
 
 #[derive(Clone, Copy)]
 enum Fill {
@@ -138,6 +138,17 @@ fn attachment_update(fill: Fill) -> UpdateAttachmentVariables {
     }
 }
 
+fn notification_update(fill: Fill) -> UpdateNotificationVariables {
+    let time = DateTime(date().0.and_time(chrono::NaiveTime::MIN).and_utc());
+    UpdateNotificationVariables {
+        id: "notification".to_owned(),
+        input: NotificationUpdateInput {
+            read_at: edit(fill, time),
+            snoozed_until_at: edit(fill, time),
+        },
+    }
+}
+
 fn input<M: Covered>(variables: &M::Variables) -> serde_json::Map<String, Value> {
     let envelope = serde_json::to_value(Envelope::new(M::write(variables, None))).expect("encodes");
     let Value::Object(input) = envelope["input"].clone() else {
@@ -215,6 +226,7 @@ fn input_schemas_match_what_the_cli_sends() {
     matches_serialization::<UpdateIssueLabel>("IssueLabelUpdateInput", label_update);
     matches_serialization::<AddComment>("CommentCreateInput", comment);
     matches_serialization::<UpdateAttachment>("AttachmentUpdateInput", attachment_update);
+    matches_serialization::<UpdateNotification>("NotificationUpdateInput", notification_update);
 }
 
 fn op_of<M: Covered>(variables: &M::Variables) {
@@ -359,6 +371,7 @@ fn a_rewrite_keeps_every_field_it_does_not_change() {
     keeps::<UpdateIssueLabel>(label_update);
     keeps::<AddComment>(comment);
     keeps::<UpdateAttachment>(attachment_update);
+    keeps::<UpdateNotification>(notification_update);
 }
 
 /// A rewrite changes, adds and removes values, on an update leaving alone,
